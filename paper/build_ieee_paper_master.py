@@ -56,22 +56,22 @@ class IEEETransactionsCanvas(canvas.Canvas):
 
         if self._pageNumber == 1:
             # First page header banner
-            self.drawRightString(right_m, top_y, "IEEE TRANSACTIONS ON RELIABLE AND DISTRIBUTED SYSTEMS, VOL. 14, NO. 3, MARCH 2026")
+            self.drawRightString(right_m, top_y, "")
             self.setStrokeColor(colors.HexColor("#999999"))
             self.setLineWidth(0.4)
             self.line(left_m, top_y - 3, right_m, top_y - 3)
 
             # First page copyright footer
-            self.drawString(left_m, bot_y, "2168-7161 (c) 2026 IEEE. Personal use is permitted, but republication requires IEEE permission.")
+            self.drawString(left_m, bot_y, "")
             self.drawRightString(right_m, bot_y, f"Page {self._pageNumber} of {total_pages}")
             self.line(left_m, bot_y + 9, right_m, bot_y + 9)
         else:
             # Alternating running headers
             if self._pageNumber % 2 == 1:
-                self.drawRightString(right_m, top_y, "IEEE TRANSACTIONS ON RELIABLE AND DISTRIBUTED SYSTEMS, VOL. 14, NO. 3, MARCH 2026")
+                self.drawRightString(right_m, top_y, "")
                 self.drawString(left_m, top_y, "SINGH: STATE-AWARE DURABLE RUNTIME FOR LONG-HORIZON AGENTIC EXECUTION")
             else:
-                self.drawString(left_m, top_y, "IEEE TRANSACTIONS ON RELIABLE AND DISTRIBUTED SYSTEMS, VOL. 14, NO. 3, MARCH 2026")
+                self.drawString(left_m, top_y, "")
                 self.drawRightString(right_m, top_y, "SINGH: STATE-AWARE DURABLE RUNTIME FOR LONG-HORIZON AGENTIC EXECUTION")
 
             self.setStrokeColor(colors.HexColor("#999999"))
@@ -79,7 +79,7 @@ class IEEETransactionsCanvas(canvas.Canvas):
             self.line(left_m, top_y - 3, right_m, top_y - 3)
 
             # Footer
-            self.drawString(left_m, bot_y, "Authorized licensed use limited to: Academic & Research. Restrictions apply.")
+            self.drawString(left_m, bot_y, "")
             self.drawRightString(right_m, bot_y, f"Page {self._pageNumber} of {total_pages}")
             self.line(left_m, bot_y + 9, right_m, bot_y + 9)
 

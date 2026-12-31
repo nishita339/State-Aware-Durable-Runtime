@@ -2,7 +2,7 @@
 
 **A Unified Runtime Architecture for Reliable, Long-Horizon AI Agents with $\mathcal{O}(1)$ Working Context, Formal Behavioral Contracts, and Anti-Fabrication Guarantees.**
 
-[![Tests](https://img.shields.io/badge/tests-62%20passed-brightgreen?style=flat-square&logo=pytest)](https://github.com/nishita339/State-Aware-Runtime)
+[![Tests](https://img.shields.io/badge/tests-71%20passed-brightgreen?style=flat-square&logo=pytest)](https://github.com/nishita339/State-Aware-Durable-Runtime)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.14-blue?style=flat-square&logo=python)](https://github.com/nishita339/State-Aware-Runtime)
 [![FastAPI](https://img.shields.io/badge/server-FastAPI%20%2B%20WebSockets-009688?style=flat-square&logo=fastapi)](https://github.com/nishita339/State-Aware-Runtime)
 [![Docker](https://img.shields.io/badge/docker-ready-2496ED?style=flat-square&logo=docker)](https://github.com/nishita339/State-Aware-Runtime)
@@ -87,20 +87,22 @@ Virtually all existing agent frameworks (LangChain, AutoGen, CrewAI, standard Re
 
 ---
 
-## 🔬 Empirical Benchmark Results
+## 🔬 Empirical Benchmark & Ablation Results
 
-Running the rigorous long-horizon comparative evaluation over 30 sequential tool steps (`benchmarks/run_experiment.py`):
+Running the multi-trial comparative & ablation benchmark (`benchmarks/run_experiment.py --trials 25 --stages 15`, saving raw traces to `benchmarks/results/experiment_results.json`):
 
-| Evaluation Metric | Linear ReAct (Industry Baseline) | SADR (This Work) | Improvement |
-|:---|:---:|:---:|:---:|
-| **State Representation** | Mono-context Transcript | Externalized MAGE Tree | **Decoupled Architecture** |
-| **Context Complexity** | $\mathcal{O}(t^2)$ Quadratic | $\mathcal{O}(1)$ Bounded | **Scale-invariant** |
-| **Final Context Size** | 11,000 tokens | 800 tokens | **-92.7% reduction** |
-| **Cumulative Tokens Processed** | 177,750 tokens | 24,000 tokens | **-86.5% token savings** |
-| **Peak Drift Score ($D^*$)** | 0.3000 (Violated) | 0.0000 (Controlled) | **Bounded $D^* < 0.27$** |
-| **Hard-Constraint Violations** | 2 violations | **0 violations** | **100% compliance** |
-| **False Completions Admitted** | 1 (Fabricated "done") | **0 (Firewall Blocked)** | **Zero Hallucinated Success** |
-| **Empirical Task Reliability** | **33.3%** | **94.5%** | **+61.2% reliability gain** |
+| Architecture / Ablation | Task Completion | Fault Recovery | Mean Total Tokens | Final Context | Hard Violations | Fab. Leakage | Physical RTO |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Linear ReAct (Baseline)** | 0.0% | 0.0% | 62,504 | 3,331 tok | 8.40 | 100.0% | N/A |
+| **Sliding-Window ReAct ($k=6$)** | 0.0% | 0.0% | 29,064 | 890 tok | 7.88 | 100.0% | N/A |
+| **SADR: MAGE + MEA Only** | 0.0% | 0.0% | 9,577 | 724 tok | 2.36 | 0.0% | N/A |
+| **SADR: + Behavioral Contracts** | 24.0% | 0.0% | 16,512 | 703 tok | **0.00** | 0.0% | N/A |
+| **SADR: + MemGov & Physical Rollback** | **100.0%** | **100.0%** | 24,689 | 710 tok | **0.00** | 0.0% | 21.44 ms |
+| **Full SADR (All 7 Layers + Firewall)** | **100.0%** | **100.0%** | **24,401 (-61.0%)** | **698 tok (-79.1%)** | **0.00** | **0.0%** | **20.65 ms** |
+
+- **Horizon Scaling (5 → 25 stages, up to 61 steps):** Linear ReAct grows to 168,818 cumulative tokens (5,585 final ctx), whereas Full SADR consumes 52,066 tokens (**-69.2% token reduction**, 908 final ctx).
+- **Adversarial Security Probes ($n=25$ each):** Completion fabrication blocked **100.0%** (Firewall ON) vs **0.0%** (Firewall OFF); HMAC-SHA256 attestation tampering blocked **100.0%**; memory poisoning & canonical contradictions blocked **100.0%**.
+- **WAL Integrity & Statistical Significance:** 100.0% of SADR sessions pass CRC32 + SHA-256 hash-chain verification; Wilcoxon signed-rank $p = 1.23 \times 10^{-5}$ ($p < 0.001$) for both completion and token reduction vs. Linear ReAct.
 
 ---
 
@@ -144,13 +146,13 @@ Running the rigorous long-horizon comparative evaluation over 30 sequential tool
 - **Automated Recovery Strategies:** Deterministic escalation from `RETRY` $\rightarrow$ `BRANCH` $\rightarrow$ `ROLLBACK` $\rightarrow$ `ESCALATE`.
 
 ### 6. Anti-Fabrication Firewall (Goal-Autopilot)
-- Eliminates "premature done" claims where an agent hallucinates task completion.
-- Requires observable `EnvironmentCheck` assertions (file existence, regex content match, sha256 artifact verification, command output validation).
-- Claims without passing checks result in `UNVERIFIABLE` or `FABRICATED` verdicts.
+- **Tier 1 (Syntactic Schema):** Validates tool names, required parameters, and parameter types (`ToolSchema`).
+- **Tier 2 (Environmental Grounding):** Enforces workspace path confinement and observable `EnvironmentCheck` assertions (file existence, regex content match, SHA-256 artifact verification, command output validation).
+- **Tier 3 (Cryptographic Attestation):** Single-use execution nonces + HMAC-SHA256 tool output signatures preventing fabricated or replayed tool returns.
 
-### 7. Cryptographic Causal Lineage Trail
-- Emits atomic append-only JSONL event streams.
-- Every event contains causal parent pointers, creating a directed acyclic graph (DAG) for complete forensic post-mortem reconstruction.
+### 7. Cryptographic Hash-Chained WAL & Causal Lineage
+- Emits atomic `os.fsync` append-only JSONL event streams with per-event CRC32 checksums and SHA-256 hash chaining (`prev_hash` → `event_hash`).
+- Supports full tamper detection (`verify_integrity()`) and deterministic state replay (`py -m state_aware_runtime.cli replay <session_id>`).
 
 ---
 
@@ -160,8 +162,8 @@ Running the rigorous long-horizon comparative evaluation over 30 sequential tool
 
 ```bash
 # Clone the repository
-git clone https://github.com/nishita339/State-Aware-Runtime.git
-cd State-Aware-Runtime
+git clone https://github.com/nishita339/State-Aware-Durable-Runtime.git
+cd State-Aware-Durable-Runtime
 
 # Install dependencies (core + dev + server)
 pip install -e ".[dev,server]"
@@ -181,6 +183,9 @@ py -m state_aware_runtime.cli inspect <session_id>
 
 # View lineage audit trail
 py -m state_aware_runtime.cli lineage <session_id>
+
+# Verify hash-chain integrity and deterministically replay WAL
+py -m state_aware_runtime.cli replay <session_id>
 ```
 
 ### 3. Run the Research Verification Suite
@@ -295,22 +300,7 @@ Run the full pytest suite across all layers:
 py -m pytest
 ```
 
-```text
-============================= test session starts =============================
-platform win32 -- Python 3.14.2, pytest-9.1.1, pluggy-1.7.0
-rootdir: N:\State-Aware-Runtime
-configfile: pyproject.toml
-testpaths: tests
-plugins: anyio-4.15.1, asyncio-1.4.0
-collected 62 items
-
-tests\test_client.py ..                                                  [  3%]
-tests\test_runtime.py .................................................. [ 83%]
-......                                                                   [ 93%]
-tests\test_server.py ....                                                [100%]
-
-============================= 62 passed in 1.37s ==============================
-```
+71 tests covering all 7 runtime layers, hash-chained WAL tamper detection & replay, physical workspace rollback, 3-tier HMAC firewall, semantic contradiction quarantine, SQLite ACID persistence, client SDK, and FastAPI/WebSocket endpoints.
 
 ---
 
@@ -378,7 +368,7 @@ If you use SADR in your academic research, please cite:
   title     = {State-Aware Durable Runtime: A Unified Architecture for Reliable Long-Horizon AI Agents},
   journal   = {arXiv preprint},
   year      = {2026},
-  url       = {https://github.com/nishita339/State-Aware-Runtime}
+  url       = {https://github.com/nishita339/State-Aware-Durable-Runtime}
 }
 ```
 

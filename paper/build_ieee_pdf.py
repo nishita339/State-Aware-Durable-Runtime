@@ -58,22 +58,22 @@ class NumberedCanvas(canvas.Canvas):
 
         if self._pageNumber == 1:
             # IEEE First Page Header Banner & Footnote
-            self.drawRightString(right_m, top_y, "IEEE TRANSACTIONS ON RELIABLE AND DISTRIBUTED SYSTEMS, VOL. 14, NO. 3, MARCH 2026")
+            self.drawRightString(right_m, top_y, "")
             self.setStrokeColor(colors.HexColor("#888888"))
             self.setLineWidth(0.5)
             self.line(left_m, top_y - 4, right_m, top_y - 4)
 
             # Footer
-            self.drawString(left_m, bot_y, "2168-7161 (c) 2026 IEEE. Personal use is permitted, but republication requires IEEE permission.")
+            self.drawString(left_m, bot_y, "")
             self.drawRightString(right_m, bot_y, f"Page {self._pageNumber} of {page_count}")
             self.line(left_m, bot_y + 10, right_m, bot_y + 10)
         else:
             # Running Header: Alternating Left / Right
             if self._pageNumber % 2 == 1:
-                self.drawRightString(right_m, top_y, "IEEE TRANSACTIONS ON RELIABLE AND DISTRIBUTED SYSTEMS, VOL. 14, NO. 3, MARCH 2026")
+                self.drawRightString(right_m, top_y, "")
                 self.drawString(left_m, top_y, "SINGH: STATE-AWARE DURABLE RUNTIME FOR LONG-HORIZON AGENTIC EXECUTION")
             else:
-                self.drawString(left_m, top_y, "IEEE TRANSACTIONS ON RELIABLE AND DISTRIBUTED SYSTEMS, VOL. 14, NO. 3, MARCH 2026")
+                self.drawString(left_m, top_y, "")
                 self.drawRightString(right_m, top_y, "SINGH: STATE-AWARE DURABLE RUNTIME FOR LONG-HORIZON AGENTIC EXECUTION")
 
             self.setStrokeColor(colors.HexColor("#888888"))
@@ -81,7 +81,7 @@ class NumberedCanvas(canvas.Canvas):
             self.line(left_m, top_y - 4, right_m, top_y - 4)
 
             # Running Footer
-            self.drawString(left_m, bot_y, "Authorized licensed use limited to: Academic & Research. Restrictions apply.")
+            self.drawString(left_m, bot_y, "")
             self.drawRightString(right_m, bot_y, f"Page {self._pageNumber} of {page_count}")
             self.line(left_m, bot_y + 10, right_m, bot_y + 10)
 

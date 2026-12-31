@@ -69,7 +69,7 @@ class SessionContext:
         self.memory_governor = MemoryGovernor(config.memory_policy)
         self.recovery_engine = RecoveryEngine(config.recovery_policy, config.state_dir / "checkpoints")
         self.firewall = AntiFabricationFirewall(config.firewall_policy, config.workspace_dir)
-        self.lineage = LineageLogger(config.log_dir, session_id)
+        self.lineage = LineageLogger(config.log_dir, session_id, emit_start=False)
 
         # Metrics
         self.total_actions: int = 0

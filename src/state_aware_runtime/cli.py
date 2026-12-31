@@ -275,11 +275,28 @@ if click:
             click.echo(f"No lineage log found for session '{session_id}'")
             return
 
-        logger_inst = LineageLogger(Path(log_dir), session_id)
+        logger_inst = LineageLogger(Path(log_dir), session_id, emit_start=False)
         summary = logger_inst.get_session_summary()
 
         click.echo(f"\nLineage Summary for {session_id}:")
         click.echo(json.dumps(summary, indent=2))
+
+    @cli.command()
+    @click.argument("session_id")
+    @click.option("--log-dir", "-l", default="./logs", help="Log directory")
+    def replay(session_id: str, log_dir: str) -> None:
+        """Deterministically replay and verify WAL integrity for a session."""
+        from state_aware_runtime.lineage import LineageLogger
+
+        log_path = Path(log_dir) / f"lineage_{session_id}.jsonl"
+        if not log_path.exists():
+            click.echo(f"No lineage log found for session '{session_id}'")
+            return
+
+        logger_inst = LineageLogger(Path(log_dir), session_id, emit_start=False)
+        report = logger_inst.replay()
+        click.echo(f"\nDeterministic WAL Replay for {session_id}:")
+        click.echo(json.dumps(report, indent=2, default=str))
 
     @cli.command()
     @click.argument("session_id")

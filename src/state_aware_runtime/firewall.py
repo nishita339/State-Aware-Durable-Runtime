@@ -28,21 +28,26 @@ Pipeline::
 from __future__ import annotations
 
 import hashlib
+import hmac
+import json
 import logging
 import re
+import secrets
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from state_aware_runtime.config import (
+    ActionProposal,
     CompletionVerdict,
     FirewallPolicy,
     generate_id,
 )
 
 __all__ = [
+    "ToolSchema",
     "CompletionClaim",
     "EnvironmentCheck",
     "VerificationResult",
@@ -50,6 +55,16 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ToolSchema:
+    """Tier-1 syntactic schema definition for an allowed tool."""
+
+    tool_name: str
+    required_params: list[str] = field(default_factory=list)
+    param_types: dict[str, type] = field(default_factory=dict)
+    allow_additional_params: bool = True
 
 
 # ============================================================================
@@ -199,10 +214,19 @@ class AntiFabricationFirewall:
                        the base path for file-system checks).
     """
 
-    def __init__(self, policy: FirewallPolicy, workspace_dir: Path) -> None:
+    def __init__(
+        self,
+        policy: FirewallPolicy,
+        workspace_dir: Path,
+        hmac_secret: Optional[bytes] = None,
+    ) -> None:
         self._policy = policy
         self._workspace_dir = workspace_dir
         self._checks: list[EnvironmentCheck] = []
+        self._tool_schemas: dict[str, ToolSchema] = {}
+        self._hmac_secret: bytes = hmac_secret or secrets.token_bytes(32)
+        self._active_nonces: dict[str, str] = {}
+        self._attestation_failures: int = 0
 
         # Historical counters
         self._total_claims: int = 0
@@ -216,6 +240,107 @@ class AntiFabricationFirewall:
             policy.min_verification_checks,
             policy.require_environment_verification,
         )
+
+    # -- Tier 1 & Tier 2 & Tier 3 Defense Pipeline ---------------------------
+
+    def register_tool_schema(self, schema: ToolSchema) -> None:
+        """Register a Tier-1 syntactic parameter schema for a tool."""
+        self._tool_schemas[schema.tool_name] = schema
+
+    def validate_tool_call(self, action: ActionProposal) -> tuple[bool, list[str]]:
+        """Tier 1 + Tier 2 pre-dispatch check: schema + workspace path confinement."""
+        errors: list[str] = []
+
+        # Tier 1: Syntactic Schema Validation
+        if self._tool_schemas:
+            schema = self._tool_schemas.get(action.tool_name)
+            if schema is None:
+                errors.append(f"[TIER1-SCHEMA] Unregistered tool '{action.tool_name}'")
+            else:
+                for req in schema.required_params:
+                    if req not in action.parameters:
+                        errors.append(f"[TIER1-SCHEMA] Missing required parameter '{req}' for '{action.tool_name}'")
+                for pname, expected_type in schema.param_types.items():
+                    if pname in action.parameters and not isinstance(action.parameters[pname], expected_type):
+                        errors.append(
+                            f"[TIER1-SCHEMA] Parameter '{pname}' expected {expected_type.__name__}, "
+                            f"got {type(action.parameters[pname]).__name__}"
+                        )
+                if not schema.allow_additional_params:
+                    allowed = set(schema.required_params) | set(schema.param_types.keys())
+                    extra = set(action.parameters.keys()) - allowed
+                    if extra:
+                        errors.append(f"[TIER1-SCHEMA] Unexpected parameters: {sorted(extra)}")
+
+        # Tier 2: Environmental path confinement check
+        for key in ("path", "file", "file_path", "target_path"):
+            val = action.parameters.get(key)
+            if isinstance(val, str) and val:
+                if not self._is_within_workspace(Path(val)):
+                    errors.append(f"[TIER2-ENV] Path '{val}' escapes workspace boundary")
+
+        return len(errors) == 0, errors
+
+    def _is_within_workspace(self, path: Path) -> bool:
+        """Ensure path resolves inside workspace_dir (blocks traversal)."""
+        try:
+            ws_root = self._workspace_dir.resolve()
+            target = (path if path.is_absolute() else ws_root / path).resolve()
+            target.relative_to(ws_root)
+            return True
+        except ValueError:
+            return False
+
+    def issue_attestation_nonce(self, action_id: str) -> str:
+        """Tier 3: Issue a single-use cryptographic execution nonce for an action."""
+        nonce = secrets.token_hex(16)
+        self._active_nonces[action_id] = nonce
+        return nonce
+
+    def sign_output(
+        self,
+        action_id: str,
+        nonce: str,
+        output: str,
+        state_diff: Optional[dict[str, Any]] = None,
+    ) -> str:
+        """Compute HMAC-SHA256 attestation signature for a physical tool execution."""
+        payload = json.dumps(
+            {
+                "action_id": action_id,
+                "nonce": nonce,
+                "output": output,
+                "state_diff": state_diff or {},
+            },
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")
+        return hmac.new(self._hmac_secret, payload, hashlib.sha256).hexdigest()
+
+    def verify_attestation(
+        self,
+        action_id: str,
+        nonce: str,
+        output: str,
+        state_diff: Optional[dict[str, Any]],
+        signature: str,
+    ) -> bool:
+        """Tier 3: Verify single-use nonce and HMAC-SHA256 signature of tool output."""
+        expected_nonce = self._active_nonces.get(action_id)
+        if expected_nonce is None or not hmac.compare_digest(expected_nonce, nonce):
+            self._attestation_failures += 1
+            return False
+        expected_sig = self.sign_output(action_id, nonce, output, state_diff)
+        if not hmac.compare_digest(expected_sig, signature):
+            self._attestation_failures += 1
+            return False
+        # Consume single-use nonce to block replay
+        del self._active_nonces[action_id]
+        return True
+
+    @property
+    def attestation_failures(self) -> int:
+        return self._attestation_failures
 
     # -- check registration --------------------------------------------------
 

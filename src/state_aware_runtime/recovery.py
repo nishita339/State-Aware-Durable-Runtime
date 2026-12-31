@@ -28,6 +28,7 @@ Architecture:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -90,6 +91,7 @@ class Checkpoint:
     state_tree_snapshot: dict[str, Any] = field(default_factory=dict)
     memory_snapshot: dict[str, Any] = field(default_factory=dict)
     workspace_snapshot: dict[str, str] = field(default_factory=dict)
+    workspace_files: dict[str, str] = field(default_factory=dict)
     contract_state: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
     size_bytes: int = 0
@@ -106,6 +108,7 @@ class Checkpoint:
             "state_tree_snapshot": self.state_tree_snapshot,
             "memory_snapshot": self.memory_snapshot,
             "workspace_snapshot": self.workspace_snapshot,
+            "workspace_files": self.workspace_files,
             "contract_state": self.contract_state,
             "metadata": self.metadata,
             "size_bytes": self.size_bytes,
@@ -129,6 +132,7 @@ class Checkpoint:
             state_tree_snapshot=data.get("state_tree_snapshot", {}),
             memory_snapshot=data.get("memory_snapshot", {}),
             workspace_snapshot=data.get("workspace_snapshot", {}),
+            workspace_files=data.get("workspace_files", {}),
             contract_state=data.get("contract_state", {}),
             metadata=data.get("metadata", {}),
             size_bytes=data.get("size_bytes", 0),
@@ -245,8 +249,9 @@ class CheckpointManager:
             The newly created ``Checkpoint``.
         """
         workspace_snapshot: dict[str, str] = {}
+        workspace_files: dict[str, str] = {}
         if workspace_dir is not None and workspace_dir.exists():
-            workspace_snapshot = self._hash_workspace(workspace_dir)
+            workspace_snapshot, workspace_files = self._snapshot_workspace(workspace_dir)
 
         ckpt = Checkpoint(
             session_id=session_id,
@@ -254,6 +259,7 @@ class CheckpointManager:
             state_tree_snapshot=state_tree,
             memory_snapshot=memory_state,
             workspace_snapshot=workspace_snapshot,
+            workspace_files=workspace_files,
             contract_state=contract_state,
             metadata={
                 "total_checkpoints_at_creation": len(self._index) + 1,
@@ -379,23 +385,81 @@ class CheckpointManager:
 
     # -- private helpers ---------------------------------------------------
 
+    def restore_workspace(
+        self, checkpoint: Checkpoint, workspace_dir: Path
+    ) -> dict[str, Any]:
+        """Physically restore workspace files to the exact checkpoint snapshot.
+
+        Ensures the Non-Leaking State Invariant on disk:
+        - Removes files created after the checkpoint was captured.
+        - Restores modified or deleted files from the checkpoint byte archive.
+        """
+        workspace_dir.mkdir(parents=True, exist_ok=True)
+        restored: list[str] = []
+        removed: list[str] = []
+
+        # Remove uncommitted files added after checkpoint
+        current_hashes = self._hash_workspace(workspace_dir)
+        for rel_path in current_hashes:
+            if rel_path not in checkpoint.workspace_snapshot:
+                target = workspace_dir / rel_path
+                try:
+                    target.unlink()
+                    removed.append(rel_path)
+                except OSError as exc:
+                    logger.warning("Failed to remove uncommitted file %s: %s", target, exc)
+
+        # Restore file bytes from checkpoint snapshot
+        for rel_path, b64_data in checkpoint.workspace_files.items():
+            target = workspace_dir / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                raw = base64.b64decode(b64_data.encode("ascii"))
+                target.write_bytes(raw)
+                restored.append(rel_path)
+            except Exception as exc:
+                logger.warning("Failed to restore file %s: %s", target, exc)
+
+        post_hashes = self._hash_workspace(workspace_dir)
+        verified = post_hashes == checkpoint.workspace_snapshot
+        logger.info(
+            "Workspace restored to %s (restored=%d, removed=%d, hash_verified=%s)",
+            checkpoint.checkpoint_id, len(restored), len(removed), verified,
+        )
+        return {
+            "restored_files": restored,
+            "removed_uncommitted": removed,
+            "hash_verified": verified,
+        }
+
     @staticmethod
-    def _hash_workspace(workspace_dir: Path) -> dict[str, str]:
-        """Build a dict of relative-path → SHA-256 hash for all files."""
-        result: dict[str, str] = {}
+    def _snapshot_workspace(
+        workspace_dir: Path, max_file_bytes: int = 1_048_576
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        """Capture SHA-256 hashes and reversible base64 content for workspace files."""
+        hashes: dict[str, str] = {}
+        files_b64: dict[str, str] = {}
         try:
             for root, _dirs, files in os.walk(workspace_dir):
                 for fname in files:
                     fpath = Path(root) / fname
                     try:
-                        sha = hashlib.sha256(fpath.read_bytes()).hexdigest()
+                        raw = fpath.read_bytes()
                         rel = str(fpath.relative_to(workspace_dir))
-                        result[rel] = sha
+                        hashes[rel] = hashlib.sha256(raw).hexdigest()
+                        if len(raw) <= max_file_bytes:
+                            files_b64[rel] = base64.b64encode(raw).decode("ascii")
                     except (OSError, PermissionError):
                         logger.debug("Skipping unhashable file %s", fpath)
         except Exception as exc:
-            logger.warning("Workspace hashing failed: %s", exc)
-        return result
+            logger.warning("Workspace snapshot failed: %s", exc)
+        return hashes, files_b64
+
+    @staticmethod
+    def _hash_workspace(workspace_dir: Path) -> dict[str, str]:
+        """Build a dict of relative-path → SHA-256 hash for all files."""
+        hashes, _ = CheckpointManager._snapshot_workspace(workspace_dir, max_file_bytes=0)
+        return hashes
 
     @staticmethod
     def _diff_dicts(
@@ -700,42 +764,45 @@ class SelfConsistencyMonitor:
             return False
 
         recent = self._history[-window:]
-        action_types = [
-            step["action"].get("action_type", step["action"].get("tool_name", ""))
+        action_sigs = [
+            (
+                step["action"].get("tool_name") or step["action"].get("action_type", ""),
+                json.dumps(step["action"].get("parameters", {}), sort_keys=True, default=str),
+            )
+            for step in recent
+        ]
+        state_sigs = [
+            json.dumps(step.get("state", {}), sort_keys=True, default=str)
             for step in recent
         ]
 
-        # All the same action type → likely loop
-        if len(set(action_types)) == 1 and action_types[0]:
-            # Further check: are the parameters also identical?
-            action_params = [
-                json.dumps(step["action"].get("parameters", {}), sort_keys=True)
-                for step in recent
-            ]
-            if len(set(action_params)) == 1:
-                logger.warning(
-                    "Exact loop detected: action=%s repeated %d times",
-                    action_types[0], window,
-                )
-                return True
+        # Exact identical action (tool + params) repeated across entire window → loop
+        if len(set(action_sigs)) == 1 and action_sigs[0][0]:
+            logger.warning(
+                "Exact loop detected: action=%s repeated %d times",
+                action_sigs[0][0], window,
+            )
+            return True
 
-            # Even with varying params, same action type repeated is suspect
+        # Same tool repeated with zero state change across window → stuck loop
+        action_types = [sig[0] for sig in action_sigs]
+        if len(set(action_types)) == 1 and action_types[0] and len(set(state_sigs)) == 1:
             logger.info(
-                "Potential loop: action_type=%s repeated %d times with varying params",
+                "Stuck loop detected: action=%s repeated %d times with no state change",
                 action_types[0], window,
             )
             return True
 
-        # Check for short cycles (A→B→A→B…)
+        # Check for short alternating cycles (A→B→A→B…)
         if window >= 4:
             cycle_len = 2
-            cycle = action_types[:cycle_len]
+            cycle = action_sigs[:cycle_len]
             is_cycle = all(
-                action_types[i] == cycle[i % cycle_len]
-                for i in range(len(action_types))
+                action_sigs[i] == cycle[i % cycle_len]
+                for i in range(len(action_sigs))
             )
             if is_cycle and len(set(cycle)) > 1:
-                logger.warning("Cycle detected: %s", " → ".join(cycle))
+                logger.warning("Cycle detected: %s", " → ".join(c[0] for c in cycle))
                 return True
 
         return False
@@ -923,14 +990,19 @@ class RecoveryEngine:
         # Strategy 2: ROLLBACK if checkpoints exist
         latest_ckpt = self._checkpoint_mgr.get_latest()
         if latest_ckpt is not None and self._policy.enable_branch_isolation:
-            # If we've already rolled back recently, try BRANCH instead
+            # Count recent rollbacks for THIS specific action/subtask only
             recent_rollbacks = sum(
-                1 for entry in self._recovery_log[-5:]
-                if entry.get("strategy") == RecoveryStrategy.ROLLBACK.name
+                1 for entry in self._recovery_log[-10:]
+                if (
+                    entry.get("phase") == "decision"
+                    and entry.get("strategy") == RecoveryStrategy.ROLLBACK.name
+                    and isinstance(entry.get("details", {}).get("action"), dict)
+                    and entry["details"]["action"].get("action_id", "unknown") == action_id
+                )
             )
             if recent_rollbacks >= 2:
                 context["strategy_reason"] = (
-                    "Multiple recent rollbacks — trying alternative branch"
+                    "Multiple rollbacks on same subtask — trying alternative branch"
                 )
                 context["from_checkpoint"] = str(latest_ckpt.checkpoint_id)
                 strategy = RecoveryStrategy.BRANCH
@@ -1027,6 +1099,12 @@ class RecoveryEngine:
 
         try:
             restored = self._rollback_engine.rollback_to(checkpoint_id)
+            workspace_dir = context.get("workspace_dir")
+            if workspace_dir is not None:
+                ckpt = self._checkpoint_mgr.restore_checkpoint(checkpoint_id)
+                restored["workspace_restore"] = self._checkpoint_mgr.restore_workspace(
+                    ckpt, Path(workspace_dir)
+                )
             # Also isolate the failed branch if we have a node_id
             action = context.get("action", {})
             node_id = action.get("node_id", action.get("subtask_id", ""))

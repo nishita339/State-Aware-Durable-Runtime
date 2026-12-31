@@ -274,6 +274,7 @@ class DriftMonitor:
     drift_history: list[float] = field(default_factory=list)
     window_size: int = 10
     threshold: float = 0.27
+    peak_drift: float = 0.0
 
     # -- recording -----------------------------------------------------------
 
@@ -296,10 +297,14 @@ class DriftMonitor:
         """
         score = sum(v.penalty for v in violations)
         self.drift_history.append(score)
+        current = self.current_drift()
+        if current > self.peak_drift:
+            self.peak_drift = current
         logger.debug(
-            "DriftMonitor: action %s drift=%.4f (violations=%d)",
+            "DriftMonitor: action %s drift=%.4f (D*=%.4f, violations=%d)",
             action.action_id,
             score,
+            current,
             len(violations),
         )
 
@@ -699,6 +704,7 @@ class ContractEngine:
             return ActionVerdict.APPROVE, []
 
         all_reasons: list[str] = []
+        violated_clauses: list[ContractClause] = []
         worst_verdict = ActionVerdict.APPROVE
 
         for contract in self._contracts:
@@ -706,7 +712,17 @@ class ContractEngine:
             all_reasons.extend(reasons)
             if verdict.value > worst_verdict.value:
                 worst_verdict = verdict
+            if reasons:
+                for clause, passed in contract.check_forbidden(action):
+                    if not passed:
+                        violated_clauses.append(clause)
+                for clause, passed in contract.check_preconditions(state):
+                    if not passed:
+                        violated_clauses.append(clause)
 
+        self._total_evaluations += 1
+        if violated_clauses:
+            self._drift.record_action(action, ActionResult(action_id=action.action_id), violated_clauses)
         self._record_violations(all_reasons)
         return worst_verdict, all_reasons
 
@@ -721,6 +737,7 @@ class ContractEngine:
         if not self._policy.enable_action_monitor:
             return True, []
 
+        self._total_evaluations += 1
         all_violations: list[str] = []
         for contract in self._contracts:
             ok, violations = self._monitor.check_invariants(state, contract)
@@ -779,6 +796,7 @@ class ContractEngine:
 
         Keys:
             - ``current_drift``: the computed D* value.
+            - ``peak_drift``:    maximum D* observed in this session.
             - ``severity``:      human-readable severity label.
             - ``within_bounds``: ``True`` when D* < threshold.
             - ``trend``:         ``"increasing"`` / ``"stable"`` /
@@ -788,6 +806,7 @@ class ContractEngine:
         """
         return {
             "current_drift": self._drift.current_drift(),
+            "peak_drift": self._drift.peak_drift,
             "severity": self._drift.severity().name,
             "within_bounds": self._drift.is_within_bounds(),
             "trend": self._drift.get_drift_trend(),

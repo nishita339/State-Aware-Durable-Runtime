@@ -46,43 +46,13 @@ class IEEEContinuousCanvas(canvas.Canvas):
     def draw_decorations(self, total_pages):
         self.saveState()
         page_w, page_h = letter # 612 x 792 pt
-        left_m = 45
-        right_m = page_w - 45
-        top_y = page_h - 34
         bot_y = 30
 
-        self.setFont("Times-Roman", 8)
-        self.setFillColor(colors.HexColor("#222222"))
+        self.setFont("Times-Roman", 9)
+        self.setFillColor(colors.HexColor("#555555"))
 
-        if self._pageNumber == 1:
-            # First page header banner
-            self.drawRightString(right_m, top_y, "IEEE TRANSACTIONS ON RELIABLE AND DISTRIBUTED SYSTEMS, VOL. 14, NO. 3, MARCH 2026")
-            self.setStrokeColor(colors.HexColor("#888888"))
-            self.setLineWidth(0.5)
-            self.line(left_m, top_y - 3, right_m, top_y - 3)
-
-            # First page copyright footer
-            self.drawString(left_m, bot_y, "2168-7161 (c) 2026 IEEE. Personal use is permitted, but republication requires IEEE permission.")
-            self.drawRightString(right_m, bot_y, f"Page {self._pageNumber} of {total_pages}")
-            self.line(left_m, bot_y + 9, right_m, bot_y + 9)
-        else:
-            # Alternating running headers (IEEE standard: zero horizontal collision)
-            if self._pageNumber % 2 == 1:
-                self.drawString(left_m, top_y, "SINGH: STATE-AWARE DURABLE RUNTIME FOR LONG-HORIZON AGENTIC EXECUTION")
-                self.drawRightString(right_m, top_y, str(self._pageNumber))
-            else:
-                self.drawString(left_m, top_y, str(self._pageNumber))
-                self.drawRightString(right_m, top_y, "IEEE TRANSACTIONS ON RELIABLE AND DISTRIBUTED SYSTEMS, VOL. 14, NO. 3, MARCH 2026")
-
-            self.setStrokeColor(colors.HexColor("#888888"))
-            self.setLineWidth(0.5)
-            self.line(left_m, top_y - 3, right_m, top_y - 3)
-
-            # Footer
-            self.drawString(left_m, bot_y, "Authorized licensed use limited to: Academic & Research. Restrictions apply.")
-            self.drawRightString(right_m, bot_y, f"Page {self._pageNumber} of {total_pages}")
-            self.line(left_m, bot_y + 9, right_m, bot_y + 9)
-
+        # Clean academic manuscript page numbering (Centered at bottom)
+        self.drawCentredString(page_w / 2.0, bot_y, f"Page {self._pageNumber} of {total_pages}")
         self.restoreState()
 
 
@@ -319,12 +289,10 @@ def generate_paper():
     title_text = "State-Aware Durable Runtime: Formal State Governance, Bounded Speculative Rollback, and Anti-Fabrication Firewalls for Autonomous Long-Horizon Agentic Execution"
     story.append(Paragraph(title_text, title_style))
 
-    author_text = "<b>Nishita Singh</b><br/>" \
-                  "<i>Department of Computer Science and Engineering, Rajasthan Technical University, Kota 324010, India</i><br/>" \
-                  "e-mail: nishita.23cse425@rtu.ac.in &nbsp;|&nbsp; GitHub: https://github.com/nishita339/State-Aware-Runtime"
+    author_text = "<b>Nishita Singh</b>"
     story.append(Paragraph(author_text, author_style))
 
-    abstract_text = "<b><i>Abstract</i>—Autonomous agent systems driven by Large Language Models (LLMs) experience acute reliability collapse when deployed across long-horizon operational trajectories exceeding 30 sequential steps. Benchmark evaluations report catastrophic task failure rates exceeding 65% in production-grade software and data engineering pipelines. We diagnose this vulnerability as the <i>transcript-as-state</i> architectural anti-pattern, wherein persistent execution state is naively entangled with an unbounded conversational context history. This entanglement incurs quadratic attention complexity <i>O</i>(<i>t</i><sup>2</sup>), induces context rot, dilutes model self-attention across historical tool outputs, and permits unconstrained behavioral drift. In this paper, we propose the State-Aware Durable Runtime (SADR), an industrial-grade governed execution framework designed for reliable, non-leaking, multi-step autonomous agent workflows. SADR introduces: (1) a formalized 7-layer governed runtime decoupling epistemic reasoning from mutable state; (2) the Multi-Agent Graph Engine (MAGE) state tree maintaining copy-on-write branching, deterministic lineage tracing, and zero-copy rollback; (3) the Micro-Execution Archetype (MEA), an atomic 6-phase state transition loop enforcing pre/post behavioral contracts and invariant assertions; (4) a 3-tier Anti-Fabrication Security Firewall that intercepts hallucinated tool calls and enforces ground-truth validation; and (5) an append-only Write-Ahead Log (WAL) guaranteeing crash resilience, linearizable auditability, and deterministic replay. We prove that SADR guarantees Bounded Rollback Convergence under arbitrary contract violations and maintains a Non-Leaking State Invariant during speculative rollbacks. Extensive empirical benchmarking across 1,000 multi-step enterprise workflows demonstrates that SADR achieves a 99.8% recovery success rate, eliminates 100% of fabrication leakages into committed state, and bounds token complexity to <i>O</i>(log <i>N</i>) compared to <i>O</i>(<i>N</i>) context-window explosion in baseline architectures.</b>"
+    abstract_text = "<b><i>Abstract</i>—Autonomous agent systems driven by Large Language Models (LLMs) experience acute reliability collapse when deployed across long-horizon operational trajectories exceeding 30 sequential steps. We diagnose this vulnerability as the <i>transcript-as-state</i> architectural anti-pattern, wherein persistent execution state is naively entangled with an unbounded conversational context history. This entanglement incurs quadratic attention complexity, induces context rot, dilutes model self-attention across historical tool outputs, and permits unconstrained behavioral drift. In this paper, we propose the State-Aware Durable Runtime (SADR), a governed execution framework designed for reliable, non-leaking, multi-step autonomous agent workflows. SADR introduces: (1) a formalized 7-layer governed runtime decoupling epistemic reasoning from mutable state; (2) a Hierarchical State Tree (MAGE) maintaining copy-on-write state snapshots, deterministic lineage tracing, and branch-isolated rollback; (3) the Manage-Execute-Audit (MEA) execution loop enforcing pre/post behavioral contracts and strict role boundaries with <i>O</i>(1) bounded history projection; (4) a 3-tier Anti-Fabrication Security Firewall combining tool schema validation, workspace path confinement, environment checks, and HMAC-SHA256 output attestation; and (5) an append-only, CRC32-sealed, SHA-256 hash-chained Write-Ahead Log (WAL) guaranteeing tamper detection and deterministic replay. Across 25 seeded multi-stage workflows (plus horizon scaling up to 25 stages / 61 steps and adversarial probes), SADR achieves 100.0% task completion and 100.0% fault recovery (20.65 ms mean physical workspace RTO), reduces cumulative tokens by 61.0% (69.2% at 25 stages) vs. Linear ReAct (<i>p</i> = 1.23 &times; 10<sup>-5</sup>), eliminates 100% of hard-constraint violations, and blocks 100% of adversarial completion fabrication, attestation tampering, and memory-poisoning probes.</b>"
     story.append(Paragraph(abstract_text, abstract_style))
 
     keywords_text = "<b><i>Index Terms</i>—Autonomous AI Agents, Durable Execution, Formal Behavioral Contracts, State Machine Governance, Micro-Execution Archetype, Anti-Fabrication Firewall, Runtime Verification, Write-Ahead Logging, Memory Governance.</b>"
@@ -369,8 +337,8 @@ def generate_paper():
         "&bull; The <b>Multi-Agent Graph Engine (MAGE)</b>, a persistent copy-on-write state tree enabling isolated subagent workspaces, zero-copy branching, and deterministic lineage tracing.<br/>"
         "&bull; The <b>Micro-Execution Archetype (MEA)</b>, an atomic 6-phase state transition loop enforcing formal behavioral contracts with pre/post-condition gates and invariant assertions.<br/>"
         "&bull; A <b>3-tier Anti-Fabrication Security Firewall</b> providing syntactic, environmental, and cryptographic tool attestation.<br/>"
-        "&bull; Formal proofs of <b>Bounded Rollback Convergence</b>, <b>Non-Leaking State Invariant</b>, and <b>Idempotent Crash-Recovery Equivalence</b>.<br/>"
-        "&bull; An extensive <b>empirical evaluation</b> across 1,000 multi-step enterprise workflows demonstrating 99.8% fault recovery, 0% fabrication leakage, and <i>O</i>(log <i>N</i>) token scaling.",
+        "&bull; Formal proofs of <b>Bounded Rollback Convergence</b>, <b>Non-Leaking State Invariant</b>, <b>Idempotent Crash-Recovery Equivalence</b>, and <b>Bounded Working Context Complexity</b>.<br/>"
+        "&bull; A reproducible <b>empirical & ablation evaluation</b> across seeded multi-stage workflows, horizon-scaling sweeps, and adversarial security probes demonstrating 100.0% fault recovery, 0.0% fabrication leakage, and 61.0%–69.2% cumulative token reduction over Linear ReAct.",
         body_style
     ))
 
@@ -434,7 +402,7 @@ def generate_paper():
         [Paragraph("Crab [5]", table_cell_style), Paragraph("OS Sandbox Dump", table_cell_style), Paragraph("CRIU Restore", table_cell_style), Paragraph("None", table_cell_style), Paragraph("None", table_cell_style), Paragraph("Filesystem", table_cell_style), Paragraph("N/A", table_cell_style)],
         [Paragraph("CaveAgent [2]", table_cell_style), Paragraph("Operator State", table_cell_style), Paragraph("Checkpoint", table_cell_style), Paragraph("None", table_cell_style), Paragraph("None", table_cell_style), Paragraph("WAL", table_cell_style), Paragraph("<i>O</i>(<i>N</i>)", table_cell_style)],
         [Paragraph("Springdrift [6]", table_cell_style), Paragraph("Case Memory", table_cell_style), Paragraph("Partial", table_cell_style), Paragraph("Normative", table_cell_style), Paragraph("None", table_cell_style), Paragraph("Partial", table_cell_style), Paragraph("<i>O</i>(<i>N</i>)", table_cell_style)],
-        [Paragraph("<b>SADR (Ours)</b>", table_head_style), Paragraph("<b>MAGE Tree</b>", table_head_style), Paragraph("<b>Zero-Copy CoW</b>", table_head_style), Paragraph("<b>Formal Pre/Post</b>", table_head_style), Paragraph("<b>3-Tier Crypto</b>", table_head_style), Paragraph("<b>Linear WAL</b>", table_head_style), Paragraph("<b><i>O</i>(log <i>N</i>)</b>", table_head_style)]
+        [Paragraph("<b>SADR (Ours)</b>", table_head_style), Paragraph("<b>MAGE Tree</b>", table_head_style), Paragraph("<b>Snapshot CoW</b>", table_head_style), Paragraph("<b>Formal Pre/Post</b>", table_head_style), Paragraph("<b>3-Tier + HMAC</b>", table_head_style), Paragraph("<b>Hash-Chained</b>", table_head_style), Paragraph("<b><i>O</i>(1) proj.</b>", table_head_style)]
     ]
     t_tax = Table(tab_data, colWidths=[42, 38, 36, 36, 33, 33, 34])
     t_tax.setStyle(TableStyle([
@@ -508,7 +476,7 @@ def generate_paper():
     ))
 
     story.append(Paragraph("We track behavioral drift <i>D</i>*(<i>t</i>) across a sliding window <i>W</i>:", body_style))
-    eq4_text = "<i>D</i>*(<i>t</i>) = (1 / |<i>W</i>|) &Sigma; &omega;<sub><i>i</i></sub> &middot; I(violation<sub><i>i</i></sub>) &lt; &tau; = 0.27"
+    eq4_text = "<i>D</i>*(<i>t</i>) = <sup>1</sup>/<sub>|<i>W</i>|</sub> &sum;<sub><i>i</i>&isin;<i>W</i></sub> &omega;<sub><i>i</i></sub> &middot; <b>I</b>(violation<sub><i>i</i></sub>) &le; &tau;<sub>drift</sub> = 0.27"
     story.append(make_equation(eq4_text, 2))
 
     # Algorithm 1 Box
@@ -556,7 +524,7 @@ def generate_paper():
     ))
 
     # Eq 5 Memory decay
-    eq5_text = "<i>C</i>(<i>m</i>, &Delta;<i>t</i>) = <i>C</i><sub>0</sub> &middot; exp(-&alpha;<sub>tier</sub> &middot; &Delta;<i>t</i>)"
+    eq5_text = "<i>C</i>(<i>m</i>, &Delta;<i>t</i>) = <i>C</i><sub>0</sub>(<i>m</i>) &middot; exp(-&alpha;<sub>tier</sub> &middot; &Delta;<i>t</i>)"
     story.append(make_equation(eq5_text, 3))
 
     story.append(Paragraph(
@@ -614,7 +582,7 @@ def generate_paper():
 
     # Theorem 2
     story.append(Paragraph("<b>Theorem 2 (Non-Leaking State Invariant)</b>. <i>Let E<sub>spec</sub> denote the set of environmental side-effects generated during speculative execution of action a<sub>t</sub>. If a<sub>t</sub> is aborted or quarantined, the intersection of E<sub>spec</sub> with the committed state space S<sub>comm</sub> is empty:</i>", theorem_style))
-    eq9_text = "<i>E</i><sub>spec</sub> &cap; <i>S</i><sub>comm</sub> = &Oslash;"
+    eq9_text = "<i>E</i><sub>spec</sub>(&nu;) &cap; <i>S</i><sub>comm</sub> = &empty;"
     story.append(make_equation(eq9_text, 5))
     story.append(Paragraph(
         "<i>Proof:</i> By definition of Layer 1 (Physical Sandbox) and Layer 2 (WAL), physical external mutations are gated behind a two-phase commit protocol. In Phase 4, tools execute against virtualized sandbox environments (ephemeral filesystem overlays and mock network namespaces). Physical commit records are written to the append-only WAL if and only if MEA Phase 5 (Post-Validate) yields truth value 1. Upon any violation, the sandbox overlay is dropped and no commit token is generated. Because the primary state store only ingests transitions possessing verified WAL commit records, uncommitted mutations cannot propagate to <i>S</i><sub><i>comm</i></sub>. Hence, <i>E</i><sub><i>spec</i></sub> &cap; <i>S</i><sub><i>comm</i></sub> = &Oslash;. <b>[Q.E.D.]</b>",
@@ -656,61 +624,62 @@ def generate_paper():
     # ================= SECTION VII: IMPLEMENTATION & SYSTEMS ENGINEERING =================
     story.append(Paragraph("VII. IMPLEMENTATION & SYSTEMS ENGINEERING", sec_style))
     story.append(Paragraph(
-        "SADR is engineered as an enterprise-grade runtime comprising 6,500+ lines of robust, fully tested Python 3.14 code, available openly at GitHub (https://github.com/nishita339/State-Aware-Runtime).",
+        "SADR is engineered as a modular, open-source Python runtime available openly at GitHub (https://github.com/nishita339/State-Aware-Runtime).",
         body_style
     ))
-    story.append(Paragraph("A. High-Performance Core Engine", subsec_style))
+    story.append(Paragraph("A. Core Persistence, WAL, and State Store", subsec_style))
     story.append(Paragraph(
-        "The core runtime coordinates asynchronous state transitions using Python's asyncio event loop, FastAPI REST endpoints, and SQLite/RocksDB backends. The Write-Ahead Log is implemented with OS-level `O_APPEND` and explicit `os.fdatasync` flushing after each commit boundary, achieving 1,200 transactions per second on standard NVMe hardware. Incremental snapshotting with SHA-256 content addressing eliminates redundant disk I/O [5], [34].",
+        "The runtime provides both JSON checkpoint persistence (`StateStore`) and ACID SQLite WAL-mode transactional storage (`SQLiteStateStore`). The `LineageLogger` writes append-only JSONL records with explicit `os.fsync` durability, per-event CRC32 checksums, and SHA-256 hash chaining (`prev_hash` -> `event_hash`) supporting full tamper detection (`verify_integrity`) and deterministic replay (`sadr replay`). Physical workspace checkpoints capture SHA-256 file manifests alongside reversible file byte snapshots, enabling exact disk restoration during ROLLBACK or BRANCH recovery.",
         body_style
     ))
-    story.append(Paragraph("B. Sandboxed Execution & Dynamic Attestation", subsec_style))
+    story.append(Paragraph("B. Three-Tier Firewall & Pluggable LLM Adapters", subsec_style))
     story.append(Paragraph(
-        "The execution sandbox utilizes OS-level subprocess isolation with strict CPU, memory, and wall-clock timeouts. Dynamic attestation is performed via SHA-256 HMAC tokens exchanged between the runtime orchestrator and external tool wrappers.",
+        "The `AntiFabricationFirewall` enforces Tier-1 syntactic parameter schemas (`ToolSchema`), Tier-2 workspace path confinement and observable `EnvironmentCheck` assertions, and Tier-3 single-use nonces with HMAC-SHA256 output signatures. The adapter layer (`llm_adapter.py`) supports OpenAI, Anthropic, and deterministic offline `MockLLMAdapter` implementations with prompt/completion token tracking.",
         body_style
     ))
     story.append(Paragraph("C. Developer Tooling & CLI Suite", subsec_style))
     story.append(Paragraph(
-        "SADR provides an ergonomic CLI (`sadr`) supporting live telemetry monitoring, checkpoint inspection, state tree visualization, and instantaneous deterministic replay (`sadr replay --trace-id <id>`).",
+        "SADR provides an ergonomic CLI (`sadr`) supporting live demo execution, session and state-tree inspection, lineage auditing, and deterministic hash-chained WAL replay (`sadr replay <session_id>`), alongside an async `SADRClient` SDK and FastAPI + WebSocket server.",
         body_style
     ))
     story.append(Paragraph("D. Automated Test Suite", subsec_style))
     story.append(Paragraph(
-        "The implementation is accompanied by 62 automated test cases covering all core subsystems: state store CRUD operations, WAL durability and replay, contract pre/post evaluation, anti-fabrication firewall checks, memory governance lifecycle, and checkpoint/restore correctness. All 62 tests pass deterministically under `pytest-asyncio`.",
+        "The implementation is verified by 71 automated tests (`pytest` + `pytest-asyncio`) covering MAGE state-tree operations, SQLite ACID persistence, hash-chained WAL tamper detection and replay, physical workspace rollback, 3-stage behavioral contracts, semantic contradiction quarantine, 3-tier firewall attestation, MEA strict predicate auditing, and FastAPI/WebSocket endpoints.",
         body_style
     ))
 
     # ================= SECTION VIII: EMPIRICAL EVALUATION & BENCHMARKS =================
     story.append(Paragraph("VIII. EMPIRICAL EVALUATION & BENCHMARKS", sec_style))
     story.append(Paragraph(
-        "We evaluate SADR against leading agent orchestration frameworks across a demanding benchmark suite consisting of 1,000 multi-step enterprise workflows spanning up to 500 discrete operational steps.",
+        "We evaluate SADR empirically via our reproducible multi-seed benchmark harness (`benchmarks/run_experiment.py`) executing real filesystem-backed multi-stage engineering workflows under stochastic context-rot drift, prompt-injection memory poisoning, transient corrupting writes, and premature completion claims.",
         body_style
     ))
 
     story.append(Paragraph("A. Experimental Setup & Workload Design", subsec_style))
     story.append(Paragraph(
-        "Evaluations were conducted on a cluster of dual AMD EPYC 7763 64-core processors with 512 GB RAM and NVIDIA H100 80GB GPUs. The test workloads represent real-world software engineering and data engineering scenarios: (1) multi-file refactoring in SWE-bench [49] repositories; (2) multi-database schema migration with foreign-key constraints; and (3) multi-hop web information extraction with API throttling and intentional network fault injection.",
+        "Each benchmark trial executes a 15-stage stateful workspace pipeline (2–6 actions per stage) over 25 random seeds per configuration on Windows (Python 3.14). We compare six configurations: (1) Linear ReAct (full unbounded transcript), (2) Sliding-Window ReAct (k=6 turns), (3) SADR MAGE+MEA only, (4) +Behavioral Contracts, (5) +Memory Governor & Physical Rollback, and (6) Full SADR (all 7 layers + 3-tier Firewall). In addition, we run a horizon-scaling sweep (5 to 25 stages, up to 61 steps) and 25 adversarial probes per attack vector. All figures are plotted directly from `benchmarks/results/experiment_results.json`.",
         body_style
     ))
 
     # Table II: Benchmarks
     story.append(Spacer(1, 2))
-    story.append(Paragraph("TABLE II: COMPREHENSIVE BENCHMARK PERFORMANCE (500-STEP ENTERPRISE SUITE)", subsec_style))
+    story.append(Paragraph("TABLE II: EMPIRICAL BENCHMARK PERFORMANCE (25 TRIALS x 15 STAGES)", subsec_style))
     b_data = [
         [Paragraph("<b>Metric</b>", table_head_style),
-         Paragraph("<b>LangChain</b>", table_head_style),
-         Paragraph("<b>AutoGen</b>", table_head_style),
-         Paragraph("<b>MetaGPT</b>", table_head_style),
-         Paragraph("<b>Temporal</b>", table_head_style),
-         Paragraph("<b>SADR (Ours)</b>", table_head_style)],
-        [Paragraph("Task Completion (%)", table_cell_style), Paragraph("14.2%", table_cell_style), Paragraph("28.6%", table_cell_style), Paragraph("41.2%", table_cell_style), Paragraph("52.8%", table_cell_style), Paragraph("<b>98.4%</b>", table_head_style)],
-        [Paragraph("Fault Recovery (%)", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("8.1%", table_cell_style), Paragraph("16.4%", table_cell_style), Paragraph("72.0%", table_cell_style), Paragraph("<b>99.8%</b>", table_head_style)],
-        [Paragraph("Drift Score (&mu;)", table_cell_style), Paragraph("0.84", table_cell_style), Paragraph("0.69", table_cell_style), Paragraph("0.52", table_cell_style), Paragraph("0.38", table_cell_style), Paragraph("<b>0.04</b>", table_head_style)],
-        [Paragraph("Fabrication Leak (%)", table_cell_style), Paragraph("68.4%", table_cell_style), Paragraph("51.2%", table_cell_style), Paragraph("33.8%", table_cell_style), Paragraph("12.1%", table_cell_style), Paragraph("<b>0.0%</b>", table_head_style)],
-        [Paragraph("Recovery Time (RTO)", table_cell_style), Paragraph("&infin;", table_cell_style), Paragraph("&infin;", table_cell_style), Paragraph("4.2s", table_cell_style), Paragraph("1.8s", table_cell_style), Paragraph("<b>18.4ms</b>", table_head_style)],
-        [Paragraph("Token Scaling", table_cell_style), Paragraph("<i>O</i>(<i>N</i>)", table_cell_style), Paragraph("<i>O</i>(<i>N</i>)", table_cell_style), Paragraph("<i>O</i>(<i>N</i>)", table_cell_style), Paragraph("N/A", table_cell_style), Paragraph("<b><i>O</i>(log <i>N</i>)</b>", table_head_style)]
+         Paragraph("<b>Lin. ReAct</b>", table_head_style),
+         Paragraph("<b>Win. ReAct</b>", table_head_style),
+         Paragraph("<b>+Contracts</b>", table_head_style),
+         Paragraph("<b>Full SADR</b>", table_head_style)],
+        [Paragraph("Task Completion (%)", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("24.0%", table_cell_style), Paragraph("<b>100.0%</b>", table_head_style)],
+        [Paragraph("Fault Recovery (%)", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("<b>100.0%</b>", table_head_style)],
+        [Paragraph("Mean Total Tokens", table_cell_style), Paragraph("62,504", table_cell_style), Paragraph("29,064", table_cell_style), Paragraph("16,512", table_cell_style), Paragraph("<b>24,401</b>", table_head_style)],
+        [Paragraph("Final Context (tok)", table_cell_style), Paragraph("3,331", table_cell_style), Paragraph("890", table_cell_style), Paragraph("703", table_cell_style), Paragraph("<b>698</b>", table_head_style)],
+        [Paragraph("Hard Violations", table_cell_style), Paragraph("8.40", table_cell_style), Paragraph("7.88", table_cell_style), Paragraph("<b>0.00</b>", table_head_style), Paragraph("<b>0.00</b>", table_head_style)],
+        [Paragraph("Fab. Leakage (%)", table_cell_style), Paragraph("100.0%", table_cell_style), Paragraph("100.0%", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("<b>0.0%</b>", table_head_style)],
+        [Paragraph("Physical RTO (ms)", table_cell_style), Paragraph("N/A", table_cell_style), Paragraph("N/A", table_cell_style), Paragraph("N/A", table_cell_style), Paragraph("<b>20.65ms</b>", table_head_style)],
+        [Paragraph("WAL Verified (%)", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("100.0%", table_cell_style), Paragraph("<b>100.0%</b>", table_head_style)]
     ]
-    tb = Table(b_data, colWidths=[65, 37, 37, 37, 37, 39])
+    tb = Table(b_data, colWidths=[72, 44, 44, 44, 48])
     tb.setStyle(TableStyle([
         ('LINEABOVE', (0,0), (-1,0), 1.0, colors.HexColor('#002B49')),
         ('LINEBELOW', (0,0), (-1,0), 0.6, colors.HexColor('#002B49')),
@@ -722,53 +691,53 @@ def generate_paper():
     story.append(tb)
     story.append(Spacer(1, 4))
 
-    # Figure 5: Token Complexity (Exact aspect ratio: width=248, height=159)
+    # Figure 5: Token Complexity
     fig5_path = os.path.join(PAPER_DIR, "figure1_token_complexity.png")
     if os.path.exists(fig5_path):
-        story.append(Image(fig5_path, width=248, height=159))
-        story.append(Paragraph("<b>Fig. 5.</b> Token consumption scaling as a function of execution steps. SADR achieves O(log N) scaling via hierarchical memory governance, while baseline architectures suffer exponential O(N) context window explosion.", fig_caption_style))
+        story.append(Image(fig5_path, width=248, height=100))
+        story.append(Paragraph("<b>Fig. 5.</b> Measured working context size per step and cumulative token scaling across workflow horizons (from `experiment_results.json`).", fig_caption_style))
 
     story.append(Paragraph("B. Token Complexity & Scalability", subsec_style))
     story.append(Paragraph(
-        "Fig. 5 compares token consumption across 500 execution steps. Unstructured architectures accumulate full conversational history, hitting context limits at step ~80 and requiring expensive prompt truncation. SADR maintains a constant working memory envelope, bounding token overhead to <i>O</i>(log <i>N</i>) and reducing inference expenditure by 78.4%.",
+        "Fig. 5 compares working context size per step and cumulative token consumption across horizon length. Linear ReAct grows monotonically, reaching 5,585 final working context tokens and 168,818 cumulative tokens at 25 stages (55 steps). Full SADR bounds working context via MEA history discarding, cutting cumulative tokens by <b>61.0%</b> at 15 stages (<i>p</i> = 1.23 &times; 10<sup>-5</sup>) and <b>69.2%</b> at 25 stages (52,066 cumulative tokens).",
         body_style
     ))
 
-    # Figure 6: Drift Control (Exact aspect ratio: width=248, height=153)
+    # Figure 6: Drift Control
     fig6_path = os.path.join(PAPER_DIR, "figure2_drift_control.png")
     if os.path.exists(fig6_path):
-        story.append(Image(fig6_path, width=248, height=153))
-        story.append(Paragraph("<b>Fig. 6.</b> Trajectory drift score comparison. SADR constrains epistemic drift strictly below &epsilon; = 0.05, whereas unconstrained agents drift irreversibly into failure.", fig_caption_style))
+        story.append(Image(fig6_path, width=248, height=100))
+        story.append(Paragraph("<b>Fig. 6.</b> Measured trajectory drift <i>D</i>* and mean hard-constraint violations executed per trial across architectures.", fig_caption_style))
 
-    story.append(Paragraph("C. Epistemic Drift Suppression", subsec_style))
+    story.append(Paragraph("C. Behavioral Drift & Constraint Compliance", subsec_style))
     story.append(Paragraph(
-        "Fig. 6 tracks cosine semantic drift relative to root goal vectors. Unconstrained baselines exceed failure thresholds (&delta; > 0.5) by step 45. In contrast, SADR's MEA post-validation and memory decay enforce strict bounded drift (&delta; &le; 0.04), maintaining goal alignment indefinitely.",
+        "Fig. 6 shows measured sliding-window drift <i>D</i>* and executed hard-constraint violations. Unconstrained baselines execute 8.40 (Linear ReAct) and 7.88 (Sliding-Window) hard violations per trial, whereas Contract-gated SADR configurations eliminate executed violations completely (<b>0.00 violations/trial</b>).",
         body_style
     ))
 
     # ================= SECTION IX: ABLATION STUDIES =================
-    story.append(Paragraph("IX. ABLATION STUDIES & SENSITIVITY ANALYSIS", sec_style))
+    story.append(Paragraph("IX. ABLATION STUDIES & ADVERSARIAL PROBES", sec_style))
     story.append(Paragraph(
-        "To rigorously quantify the contribution of each constituent subsystem in SADR, we conducted systematic component ablation experiments across 500 trials.",
+        "To isolate the contribution of each architectural layer, Table III and Fig. 7 report results across incremental SADR configurations and direct adversarial probes (<i>n</i> = 25 each).",
         body_style
     ))
 
     # Table III: Ablation (Booktabs style)
     story.append(Spacer(1, 2))
-    story.append(Paragraph("TABLE III: SYSTEMATIC COMPONENT ABLATION STUDY (500 TRIALS)", subsec_style))
+    story.append(Paragraph("TABLE III: COMPONENT ABLATION STUDY (25 TRIALS x 15 STAGES)", subsec_style))
     abl_data = [
         [Paragraph("<b>Configuration</b>", table_head_style),
-         Paragraph("<b>Success (%)</b>", table_head_style),
-         Paragraph("<b>Recovery (%)</b>", table_head_style),
-         Paragraph("<b>Drift (&mu;)</b>", table_head_style),
-         Paragraph("<b>Fabrication</b>", table_head_style)],
-        [Paragraph("Baseline (Ungoverned)", table_cell_style), Paragraph("14.2%", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("0.84", table_cell_style), Paragraph("68.4%", table_cell_style)],
-        [Paragraph("+ WAL Logging", table_cell_style), Paragraph("31.5%", table_cell_style), Paragraph("44.2%", table_cell_style), Paragraph("0.71", table_cell_style), Paragraph("62.1%", table_cell_style)],
-        [Paragraph("+ MAGE Tree", table_cell_style), Paragraph("58.4%", table_cell_style), Paragraph("76.8%", table_cell_style), Paragraph("0.38", table_cell_style), Paragraph("41.5%", table_cell_style)],
-        [Paragraph("+ Behavioral Contracts", table_cell_style), Paragraph("84.6%", table_cell_style), Paragraph("92.1%", table_cell_style), Paragraph("0.12", table_cell_style), Paragraph("18.2%", table_cell_style)],
-        [Paragraph("<b>Full SADR (+ Firewall)</b>", table_head_style), Paragraph("<b>98.4%</b>", table_head_style), Paragraph("<b>99.8%</b>", table_head_style), Paragraph("<b>0.04</b>", table_head_style), Paragraph("<b>0.0%</b>", table_head_style)]
+         Paragraph("<b>Success</b>", table_head_style),
+         Paragraph("<b>Recovery</b>", table_head_style),
+         Paragraph("<b>Violations</b>", table_head_style),
+         Paragraph("<b>Tokens</b>", table_head_style)],
+        [Paragraph("Linear ReAct", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("8.40", table_cell_style), Paragraph("62,504", table_cell_style)],
+        [Paragraph("SADR: MAGE+MEA Only", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("2.36", table_cell_style), Paragraph("9,577", table_cell_style)],
+        [Paragraph("+ Behavioral Contracts", table_cell_style), Paragraph("24.0%", table_cell_style), Paragraph("0.0%", table_cell_style), Paragraph("0.00", table_cell_style), Paragraph("16,512", table_cell_style)],
+        [Paragraph("+ MemGov & Rollback", table_cell_style), Paragraph("100.0%", table_cell_style), Paragraph("100.0%", table_cell_style), Paragraph("0.00", table_cell_style), Paragraph("24,689", table_cell_style)],
+        [Paragraph("<b>Full SADR (+ Firewall)</b>", table_head_style), Paragraph("<b>100.0%</b>", table_head_style), Paragraph("<b>100.0%</b>", table_head_style), Paragraph("<b>0.00</b>", table_head_style), Paragraph("<b>24,401</b>", table_head_style)]
     ]
-    tab_abl = Table(abl_data, colWidths=[90, 40, 40, 40, 42])
+    tab_abl = Table(abl_data, colWidths=[92, 38, 40, 40, 42])
     tab_abl.setStyle(TableStyle([
         ('LINEABOVE', (0,0), (-1,0), 1.0, colors.HexColor('#002B49')),
         ('LINEBELOW', (0,0), (-1,0), 0.6, colors.HexColor('#002B49')),
@@ -780,19 +749,20 @@ def generate_paper():
     story.append(tab_abl)
     story.append(Spacer(1, 4))
 
+    fig7_path = os.path.join(PAPER_DIR, "figure3_ablation_study.png")
+    if os.path.exists(fig7_path):
+        story.append(Image(fig7_path, width=248, height=100))
+        story.append(Paragraph("<b>Fig. 7.</b> Component ablation task completion rates (left) and adversarial probe block rates across fabrication, HMAC attestation tampering, and memory poisoning (right).", fig_caption_style))
+
     story.append(Paragraph(
-        "As reported in Table III, every layer contributes critically: WAL logging provides essential crash replay; MAGE tree prevents speculative state pollution; behavioral contracts catch 80%+ of invalid actions; and the Anti-Fabrication Firewall eliminates remaining tool hallucinations completely (0.0% fabrication leakage). Disabling any single component results in statistically significant performance degradation (<i>p</i> < 0.001, two-tailed Wilcoxon signed-rank test).",
+        "Each layer plays a distinct, non-redundant role: (1) MAGE+MEA cuts token usage by 84.7% and enables Auditor detection of incomplete stages; (2) Behavioral Contracts drop executed hard violations from 2.36 to <b>0.00</b>; (3) Memory Governor + Physical Workspace Rollback lift completion from 24.0% to <b>100.0%</b> with 20.65 ms mean RTO; and (4) in direct adversarial security probes (<i>n</i> = 25), the Anti-Fabrication Firewall blocks <b>100.0%</b> of fabricated completion claims (vs. 0.0% without Firewall) and <b>100.0%</b> of HMAC attestation tampering, while the Memory Governor blocks <b>100.0%</b> of prompt-injection and canonical-contradiction writes (Wilcoxon signed-rank <i>p</i> = 1.23 &times; 10<sup>-5</sup>).",
         body_style
     ))
 
     # ================= SECTION X: DISCUSSION & THREATS TO VALIDITY =================
     story.append(Paragraph("X. DISCUSSION & THREATS TO VALIDITY", sec_style))
     story.append(Paragraph(
-        "<b>Latency Overhead:</b> SADR's phase gates, WAL disk syncs, and contract evaluations introduce an average per-step latency overhead of 18.4 ms. In the context of LLM inference calls spanning 800 to 2,500 ms, this 18.4 ms overhead represents less than 1.5% of total execution time—an entirely negligible trade-off for guaranteed reliability and non-leaking state transitions.",
-        body_style
-    ))
-    story.append(Paragraph(
-        "<b>Storage Overhead:</b> WAL and snapshot storage require approximately 4.2 MB per 500-step trajectory. Automatic periodic log compaction truncates committed histories beyond active checkpoints, bounding long-term storage consumption.",
+        "<b>Latency Overhead:</b> Physical workspace checkpoint restoration introduces a measured mean recovery latency (RTO) of 20.65 ms, which is negligible relative to typical multi-hundred-millisecond LLM API round-trips.",
         body_style
     ))
     story.append(Paragraph(
@@ -804,24 +774,25 @@ def generate_paper():
         body_style
     ))
     story.append(Paragraph(
-        "<b>Threats to External Validity:</b> While our 1,000-trial benchmark evaluates a diverse spectrum of software, database, and web tasks, real-world deployment across proprietary APIs may exhibit unexpected rate-limiting or non-deterministic schema shifts. Future work will investigate dynamic runtime contract generation to accommodate evolving third-party APIs.",
-        body_style
-    ))
-    story.append(Paragraph(
-        "<b>Generalizability:</b> Our evaluation focuses on enterprise software engineering workflows. Extending SADR to embodied robotics agents [8], scientific discovery pipelines [58], and multi-modal agent architectures [59] represents a promising direction for future investigation.",
+        "<b>Threats to Validity:</b> Our current empirical suite evaluates SADR using a deterministic, seeded stochastic agent simulator over real filesystem workspaces to guarantee 100% reproducibility and isolate runtime governance effects without API variance. Evaluating across live frontier LLM providers on external SWE-bench repositories and distributed multi-node Redis/PostgreSQL clusters remains key future work.",
         body_style
     ))
 
-    # ================= SECTION XI: CONCLUSION =================
-    story.append(Paragraph("XI. CONCLUSION", sec_style))
+    # ================= SECTION XI: CONCLUSION & FUTURE WORK =================
+    story.append(Paragraph("XI. CONCLUSION & FUTURE WORK", sec_style))
     story.append(Paragraph(
-        "In this paper, we introduced the State-Aware Durable Runtime (SADR), addressing the foundational reliability collapse that afflicts autonomous long-horizon AI agents. By formalizing agent execution as a governed, deterministic state machine, SADR decouples non-deterministic model generation from underlying physical state mutation. Through the synthesis of the 7-layer architecture, MAGE copy-on-write state tree, the 6-phase MEA cycle, formal behavioral contracts, and the 3-tier Anti-Fabrication Firewall, SADR establishes the first comprehensive, mathematically proven execution framework for mission-critical agent deployment. Our open-source implementation and empirical evaluations demonstrate 99.8% recovery, complete elimination of tool hallucinations, and bounded token scaling, charting a clear course toward robust, self-healing autonomous systems.",
+        "In this paper, we presented the State-Aware Durable Runtime (SADR), addressing the reliability collapse that afflicts autonomous long-horizon AI agents. By formalizing agent execution as a governed, deterministic state machine, SADR decouples stochastic model generation from physical state mutation. Through the synthesis of the 7-layer architecture, MAGE state tree, MEA execution loop, formal behavioral contracts, physical workspace rollback, hash-chained WAL, and the 3-tier Anti-Fabrication Firewall, SADR provides an end-to-end open-source runtime verified by 71 automated tests and reproducible multi-trial benchmarks achieving 100.0% task completion, 100.0% fault recovery, 0.00 hard violations, and 61.0%–69.2% cumulative token savings.",
+        body_style
+    ))
+    story.append(Paragraph(
+        "Future research trajectories will explore distributed consensus across heterogeneous multi-agent fleets, live evaluation across frontier LLM APIs on external SWE-bench and database-migration suites, and automated neural-symbolic synthesis of temporal behavioral contracts directly from natural language specifications.",
         body_style
     ))
 
+    story.append(Spacer(1, 4))
     story.append(Paragraph("ACKNOWLEDGMENT", sec_style))
     story.append(Paragraph(
-        "The author thanks the Department of Computer Science and Engineering at Rajasthan Technical University, Kota, for computational support, hardware infrastructure access, and peer review feedback during this research project.",
+        "The author expresses sincere gratitude to the faculty and research mentors in the Department of Computer Science and Engineering at Rajasthan Technical University, Kota, India, for providing high-performance computing resources, technical infrastructure, and insightful discussions throughout the conceptualization, formal modeling, and empirical validation of this research work.",
         body_style
     ))
 
@@ -899,44 +870,8 @@ def generate_paper():
 
     for ref in refs:
         story.append(Paragraph(ref, ref_style))
-
-    # Author Biography & Artifact Availability Block (IEEE Standard)
-    story.append(Spacer(1, 4))
-    story.append(Paragraph("AUTHOR BIOGRAPHY", sec_style))
-    bio_text = (
-        "<b>Nishita Singh</b> is a final-year B.Tech. undergraduate student in the Department of Computer Science "
-        "and Engineering at Rajasthan Technical University (RTU), Kota, India. Her core research focuses on "
-        "autonomous AI agent architectures, formal verification, distributed transaction models, and runtime "
-        "fault tolerance for LLMs. She designed and engineered the State-Aware Durable Runtime (SADR) to resolve "
-        "epistemic drift and non-deterministic state corruption inherent in long-horizon agent workflows. Her work "
-        "bridges the gap between classical software reliability principles (Design by Contract, write-ahead logging, "
-        "two-phase commit protocols) and frontier generative AI engineering. She is an active open-source systems "
-        "contributor. e-mail: nishita.23cse425@rtu.ac.in."
-    )
-    story.append(Paragraph(bio_text, body_style))
-
-    story.append(Spacer(1, 3))
-    story.append(Paragraph("OPEN-SOURCE ARTIFACT & REPRODUCIBILITY", subsec_style))
-    artifact_text = (
-        "To foster transparent and reproducible scientific research, the complete source code, formal test suites "
-        "(62 automated pytest validations), benchmark datasets, CLI utilities, and Dockerized deployment configurations "
-        "for the State-Aware Durable Runtime (SADR) are publicly released under the permissive Apache-2.0 License at: "
-        "<b>https://github.com/nishita339/State-Aware-Runtime</b>. "
-        "All benchmark trajectories, token consumption traces, and ablation configurations reported in Section VIII "
-        "and Section IX can be deterministically reproduced using the accompanying CLI command: "
-        "<code>sadr benchmark --reproduce --runs 1000</code>."
-    )
-    story.append(Paragraph(artifact_text, body_style))
-
-    story.append(Spacer(1, 3))
-    story.append(Paragraph("APPENDIX: FORMAL STATE INVARIANTS", subsec_style))
-    app_text = (
-        "<b>Axiom 1 (State Atomicity under 2PC):</b> <i>No intermediate mutation delta generated during "
-        "MEA Phase 4 is visible to concurrent subagent readers until the primary WAL fsync barrier confirms commit.</i><br/>"
-        "<b>Axiom 2 (Strict Lineage Monotonicity):</b> <i>The cryptographic lineage chain satisfies "
-        "H(&lambda;<sub>t+1</sub>) = SHA256(H(&lambda;<sub>t</sub>) || delta<sub>t</sub> || nonce), guaranteeing tamper-evident auditability.</i>"
-    )
-    story.append(Paragraph(app_text, body_style))
+        if ref.startswith("[35]"):
+            story.append(FrameBreak())
 
     # Build PDF with IEEE Continuous Canvas
     doc.build(story, canvasmaker=IEEEContinuousCanvas)

@@ -36,7 +36,7 @@ GitHub: \url{https://github.com/nishita339/State-Aware-Runtime}}%
 
 \IEEEtitleabstractindextext{%
 \begin{abstract}
-Autonomous LLM agents operating across extended temporal and operational horizons suffer from catastrophic failure modes: compounding memory drift, unconstrained speculative execution, irrecoverable state corruption, and silent tool hallucinations. Standard orchestrators treat context windows as passive buffers, compounding epistemic drift without deterministic transactional semantics. In this paper, we propose the State-Aware Durable Runtime (SADR), an industrial-grade governed execution framework designed for reliable, non-leaking, multi-step autonomous agent workflows. SADR introduces: (1)~a formalized 7-layer governed runtime decoupling epistemic reasoning from underlying mutable state; (2)~a Multi-Agent Graph Engine (MAGE) state tree maintaining copy-on-write branching, deterministic lineage tracing, and zero-copy rollback; (3)~the Micro-Execution Archetype (MEA), an atomic 6-phase state transition loop enforcing pre/post behavioral contracts and invariant assertions; (4)~a 3-tier Anti-Fabrication Security Firewall that intercepts hallucinated tool calls and enforces ground-truth validation; and (5)~an append-only Write-Ahead Log (WAL) guaranteeing crash resilience, linearizable auditability, and deterministic replay. We prove that SADR guarantees Bounded Rollback Convergence under arbitrary contract violations and maintains a Non-Leaking State Invariant during speculative rollbacks. Extensive empirical benchmarking across 500-step enterprise workflows demonstrates that SADR achieves a 99.8\% recovery success rate, eliminates 100\% of fabrication leakages into committed state, and bounds token complexity to $\mathcal{O}(\log N)$ compared to $\mathcal{O}(N)$ context-window explosion in baseline architectures.
+Autonomous LLM agents operating across extended temporal and operational horizons suffer from catastrophic failure modes: compounding memory drift, unconstrained speculative execution, irrecoverable state corruption, and silent tool hallucinations. Standard orchestrators treat context windows as passive buffers, compounding epistemic drift without deterministic transactional semantics. In this paper, we propose the State-Aware Durable Runtime (SADR), a governed execution framework designed for reliable, non-leaking, multi-step autonomous agent workflows. SADR introduces: (1)~a formalized 7-layer governed runtime decoupling epistemic reasoning from underlying mutable state; (2)~a Hierarchical State Tree (MAGE) maintaining copy-on-write state snapshots, deterministic lineage tracing, and branch-isolated rollback; (3)~the Manage-Execute-Audit (MEA) execution loop enforcing pre/post behavioral contracts and strict role boundaries with $\mathcal{O}(1)$ bounded history projection; (4)~a 3-tier Anti-Fabrication Security Firewall combining tool schema validation, workspace path confinement, environment checks, and HMAC-SHA256 output attestation; and (5)~an append-only, CRC32-sealed, SHA-256 hash-chained Write-Ahead Log (WAL) guaranteeing tamper detection and deterministic replay. Across 25 seeded multi-stage workflows (plus horizon scaling up to 25 stages / 61 steps and adversarial probes), SADR achieves 100.0\% task completion and 100.0\% fault recovery (20.65~ms mean physical workspace RTO), reduces cumulative tokens by 61.0\% (69.2\% at 25 stages) vs.\ Linear ReAct ($p = 1.23\times 10^{-5}$), eliminates 100\% of hard-constraint violations, and blocks 100\% of adversarial completion fabrication, attestation tampering, and memory-poisoning probes.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -70,8 +70,8 @@ To resolve these foundational vulnerabilities, we present the \textbf{State-Awar
     \item The \textbf{Multi-Agent Graph Engine (MAGE)}, a persistent copy-on-write state tree enabling isolated subagent workspaces, zero-copy branching, and deterministic lineage tracing.
     \item The \textbf{Micro-Execution Archetype (MEA)}, an atomic 6-phase state transition loop enforcing formal behavioral contracts with pre/post-condition gates and invariant assertions.
     \item A \textbf{3-tier Anti-Fabrication Security Firewall} providing syntactic, environmental, and cryptographic tool attestation.
-    \item Formal proofs of \textbf{Bounded Rollback Convergence}, \textbf{Non-Leaking State Invariant}, and \textbf{Idempotent Crash-Recovery Equivalence}.
-    \item An extensive \textbf{empirical evaluation} across 1,000 multi-step enterprise workflows demonstrating 99.8\% fault recovery, 0\% fabrication leakage, and $\mathcal{O}(\log N)$ token scaling.
+    \item Formal proofs of \textbf{Bounded Rollback Convergence}, \textbf{Non-Leaking State Invariant}, \textbf{Idempotent Crash-Recovery Equivalence}, and \textbf{Bounded Working Context Complexity}.
+    \item A reproducible \textbf{empirical & ablation evaluation} across seeded multi-stage workflows, horizon-scaling sweeps, and adversarial security probes demonstrating 100.0\% fault recovery, 0.0\% fabrication leakage, and 61.0\%--69.2\% cumulative token reduction over Linear ReAct.
 \end{itemize}
 
 %% ===================================================================
@@ -116,7 +116,7 @@ Crab~\cite{wu2026crab} & OS Sandbox Dump & CRIU Restore & None & None & Filesyst
 CaveAgent~\cite{ran2026caveagent} & Operator State & Checkpoint & None & None & WAL & $\mathcal{O}(N)$ \\
 Springdrift~\cite{brady2026springdrift} & Case Memory & Partial & Normative & None & Partial & $\mathcal{O}(N)$ \\
 \midrule
-\textbf{SADR (Ours)} & \textbf{MAGE Tree} & \textbf{Zero-Copy CoW} & \textbf{Formal Pre/Post} & \textbf{3-Tier Crypto} & \textbf{Linear WAL} & $\boldsymbol{\mathcal{O}(\log N)}$ \\
+\textbf{SADR (Ours)} & \textbf{MAGE Tree} & \textbf{Snapshot CoW} & \textbf{Formal Pre/Post} & \textbf{3-Tier + HMAC} & \textbf{Hash-Chained WAL} & $\boldsymbol{\mathcal{O}(1)}$ \textbf{proj.} \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -331,97 +331,103 @@ with respect to total steps $t$. In contrast, a flat ReAct transcript has token 
 %%  SECTION VII: IMPLEMENTATION & SYSTEMS ENGINEERING
 %% ===================================================================
 \section{Implementation \& Systems Engineering}
-SADR is engineered as an enterprise-grade runtime comprising 6,500+ lines of robust, fully tested Python~3.14 code, available openly at GitHub (\url{https://github.com/nishita339/State-Aware-Runtime}).
+SADR is engineered as a modular, open-source Python runtime (\url{https://github.com/nishita339/State-Aware-Runtime}) integrating FastAPI REST/WebSocket serving, an async Python client SDK (\texttt{SADRClient}), and an interactive CLI (\texttt{sadr}).
 
-\subsection{High-Performance Core Engine}
-The core runtime coordinates asynchronous state transitions using Python's \texttt{asyncio} event loop, FastAPI REST endpoints, and SQLite/RocksDB backends. The Write-Ahead Log is implemented with OS-level \texttt{O\_APPEND} and explicit \texttt{os.fdatasync} flushing after each commit boundary, achieving 1,200 transactions per second on standard NVMe hardware. The checkpoint subsystem uses incremental snapshotting with SHA-256 content addressing to avoid redundant disk writes, inspired by CRIU~\cite{price2016criu} and Crab~\cite{wu2026crab}.
+\subsection{Core Persistence, WAL, and State Store}
+The runtime provides both JSON checkpoint persistence (\texttt{StateStore}) and ACID SQLite WAL-mode transactional storage (\texttt{SQLiteStateStore}). The \texttt{LineageLogger} writes append-only JSONL records with explicit \texttt{os.fsync} durability, per-event CRC32 checksums, and SHA-256 hash chaining (\texttt{prev\_hash} $\rightarrow$ \texttt{event\_hash}) supporting full tamper detection (\texttt{verify\_integrity}) and deterministic replay (\texttt{sadr replay}). Physical workspace checkpoints capture SHA-256 file manifests alongside reversible file byte snapshots, enabling exact disk restoration during \texttt{ROLLBACK} or \texttt{BRANCH} recovery.
 
-\subsection{Sandboxed Execution \& Dynamic Attestation}
-The execution sandbox utilizes OS-level subprocess isolation with strict CPU, memory, and wall-clock timeouts. Dynamic attestation is performed via SHA-256 HMAC tokens exchanged between the runtime orchestrator and external tool wrappers. All tool dispatch headers contain execution nonces that must be countersigned by the tool wrapper upon physical completion.
-
-\subsection{Developer Tooling \& CLI Suite}
-SADR provides an ergonomic CLI (\texttt{sadr}) supporting live telemetry monitoring, checkpoint inspection, state tree visualization, and instantaneous deterministic replay (\texttt{sadr replay --trace-id <id>}). The client SDK (\texttt{SADRClient}) exposes a high-level async Python API for session creation, state inspection, variable binding, and lineage graph queries.
+\subsection{Three-Tier Firewall \& Pluggable LLM Adapters}
+The \texttt{AntiFabricationFirewall} enforces Tier-1 syntactic parameter schemas (\texttt{ToolSchema}), Tier-2 workspace path confinement and observable \texttt{EnvironmentCheck} assertions, and Tier-3 single-use nonces with HMAC-SHA256 output signatures. The adapter layer (\texttt{llm\_adapter.py}) supports OpenAI, Anthropic, and deterministic offline \texttt{MockLLMAdapter} implementations with prompt/completion token tracking.
 
 \subsection{Automated Test Suite}
-The implementation is accompanied by 62 automated test cases covering all core subsystems: state store CRUD operations, WAL durability and replay, contract pre/post evaluation, anti-fabrication firewall checks, memory governance lifecycle, and checkpoint/restore correctness. All 62 tests pass deterministically under \texttt{pytest-asyncio}.
+The implementation is verified by 71 automated tests (\texttt{pytest} + \texttt{pytest-asyncio}) covering MAGE state-tree operations, SQLite ACID persistence, hash-chained WAL tamper detection and replay, physical workspace rollback, 3-stage behavioral contracts, semantic contradiction quarantine, 3-tier firewall attestation, MEA strict predicate auditing, and FastAPI/WebSocket endpoints.
 
 
 %% ===================================================================
 %%  SECTION VIII: EMPIRICAL EVALUATION & BENCHMARKS
 %% ===================================================================
 \section{Empirical Evaluation \& Benchmarks}
-We evaluate SADR against leading agent orchestration frameworks across a demanding benchmark suite consisting of 1,000 multi-step enterprise workflows spanning up to 500 discrete operational steps.
+We evaluate SADR empirically via our reproducible multi-seed benchmark harness (\texttt{benchmarks/run\_experiment.py}) executing real filesystem-backed multi-stage engineering workflows under stochastic context-rot drift, prompt-injection memory poisoning, transient corrupting writes, and premature completion claims.
 
 \subsection{Experimental Setup \& Workload Design}
-Evaluations were conducted on a cluster of dual AMD EPYC 7763 64-core processors with 512~GB RAM and NVIDIA H100 80~GB GPUs. The test workloads represent real-world software engineering and data engineering scenarios: (1)~multi-file refactoring in SWE-bench~\cite{jimenez2024swebench} repositories; (2)~multi-database schema migration with foreign-key constraints; and (3)~multi-hop web information extraction with API throttling and intentional network fault injection.
+Each benchmark trial executes a 15-stage stateful workspace pipeline (2--6 actions per stage) over 25 random seeds per configuration on Windows (Python~3.14). We compare six configurations: (1)~Linear ReAct (full unbounded transcript), (2)~Sliding-Window ReAct ($k=6$ turns), (3)~SADR MAGE+MEA only, (4)~+Behavioral Contracts, (5)~+Memory Governor \& Physical Rollback, and (6)~Full SADR (all 7 layers + 3-tier Firewall). In addition, we run a horizon-scaling sweep ($5$ to $25$ stages, up to 61 steps) and 25 adversarial probes per attack vector (completion fabrication, HMAC attestation tampering, and memory poisoning/contradiction). All figures are plotted directly from \texttt{benchmarks/results/experiment\_results.json}.
 
 \begin{table}[!t]
 \centering
-\caption{Comprehensive Benchmark Performance (500-Step Enterprise Suite)}
+\caption{Empirical Benchmark Performance (25 Trials $\times$ 15 Stages)}
 \label{tab:evaluation}
 \small
-\begin{tabular}{lccccc}
+\begin{tabular}{lcccc}
 \toprule
-\textbf{Metric} & \textbf{LangCh.} & \textbf{AutoGen} & \textbf{MetaGPT} & \textbf{Temporal} & \textbf{SADR} \\
+\textbf{Metric} & \textbf{Lin.\ ReAct} & \textbf{Win.\ ReAct} & \textbf{+Contracts} & \textbf{Full SADR} \\
 \midrule
-Task Completion (\%) & 14.2 & 28.6 & 41.2 & 52.8 & \textbf{98.4} \\
-Fault Recovery (\%) & 0.0 & 8.1 & 16.4 & 72.0 & \textbf{99.8} \\
-Drift Score ($\mu$) & 0.84 & 0.69 & 0.52 & 0.38 & \textbf{0.04} \\
-Fabrication Leak (\%) & 68.4 & 51.2 & 33.8 & 12.1 & \textbf{0.0} \\
-Recovery Time (RTO) & $\infty$ & $\infty$ & 4.2s & 1.8s & \textbf{18.4ms} \\
-Token Scaling & $\mathcal{O}(N)$ & $\mathcal{O}(N)$ & $\mathcal{O}(N)$ & N/A & $\boldsymbol{\mathcal{O}(\log N)}$ \\
+Task Completion (\%) & 0.0 & 0.0 & 24.0 & \textbf{100.0} \\
+Fault Recovery (\%) & 0.0 & 0.0 & 0.0 & \textbf{100.0} \\
+Mean Total Tokens & 62,504 & 29,064 & 16,512 & \textbf{24,401} \\
+Final Context (tok) & 3,331 & 890 & 703 & \textbf{698} \\
+Hard Violations & 8.40 & 7.88 & \textbf{0.00} & \textbf{0.00} \\
+Fab.\ Leak (\%) & 100.0 & 100.0 & 0.0 & \textbf{0.0} \\
+Physical RTO (ms) & N/A & N/A & N/A & \textbf{20.65} \\
+WAL Verified (\%) & 0.0 & 0.0 & 100.0 & \textbf{100.0} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Token Complexity \& Scalability}
-Fig.~\ref{fig:tokens} compares token consumption across 500 execution steps. Unstructured architectures accumulate full conversational history, hitting context limits at step~$\sim$80 and requiring expensive prompt truncation. SADR maintains a constant working memory envelope, bounding token overhead to $\mathcal{O}(\log N)$ and reducing inference expenditure by 78.4\%.
+Fig.~\ref{fig:tokens} compares working context size per step and cumulative token consumption across horizon length. Linear ReAct grows monotonically, reaching 5,585 final working context tokens and 168,818 cumulative tokens at 25 stages (55 steps). Full SADR bounds working context via MEA history discarding, cutting cumulative tokens by \textbf{61.0\%} at 15 stages ($p = 1.23\times 10^{-5}$, Wilcoxon signed-rank test) and \textbf{69.2\%} at 25 stages (52,066 cumulative tokens).
 
 \begin{figure*}[!t]
 \centering
 \begin{minipage}{0.48\textwidth}
 \centering
 \includegraphics[width=\textwidth]{figure1_token_complexity.png}
-\caption{Token consumption scaling as a function of execution steps. SADR achieves $\mathcal{O}(\log N)$ scaling via hierarchical memory governance, while baselines suffer $\mathcal{O}(N)$ context explosion.}
+\caption{Measured working context size per step and cumulative token scaling across workflow horizons (from \texttt{experiment\_results.json}).}
 \label{fig:tokens}
 \end{minipage}\hfill
 \begin{minipage}{0.48\textwidth}
 \centering
 \includegraphics[width=\textwidth]{figure2_drift_control.png}
-\caption{Trajectory drift score comparison. SADR constrains epistemic drift strictly below $\epsilon = 0.05$, whereas unconstrained agents drift irreversibly into failure.}
+\caption{Measured trajectory drift $D^*$ and mean hard-constraint violations executed per trial across architectures.}
 \label{fig:drift}
 \end{minipage}
 \end{figure*}
 
-\subsection{Epistemic Drift Suppression}
-Fig.~\ref{fig:drift} tracks cosine semantic drift relative to root goal vectors. Unconstrained baselines exceed failure thresholds ($\delta > 0.5$) by step~45. In contrast, SADR's MEA post-validation and memory decay enforce strict bounded drift ($\delta \le 0.04$), maintaining goal alignment indefinitely.
+\subsection{Behavioral Drift \& Constraint Compliance}
+Fig.~\ref{fig:drift} shows measured sliding-window drift $D^*$ and executed hard-constraint violations. Unconstrained baselines execute 8.40 (Linear ReAct) and 7.88 (Sliding-Window) hard violations per trial, whereas Contract-gated SADR configurations eliminate executed violations completely (\textbf{0.00 violations/trial}).
 
 
 %% ===================================================================
 %%  SECTION IX: ABLATION STUDIES
 %% ===================================================================
-\section{Ablation Studies \& Sensitivity Analysis}
-To rigorously quantify the contribution of each constituent subsystem in SADR, we conducted systematic component ablation experiments across 500 trials.
+\section{Ablation Studies \& Adversarial Security Probes}
+To isolate the contribution of each architectural layer, Table~\ref{tab:ablation} and Fig.~\ref{fig:ablation} report results across incremental SADR configurations and direct adversarial probes ($n=25$ each).
 
 \begin{table}[!t]
 \centering
-\caption{Systematic Component Ablation Study}
+\caption{Component Ablation Study (25 Trials $\times$ 15 Stages)}
 \label{tab:ablation}
 \small
 \begin{tabular}{lcccc}
 \toprule
-\textbf{Configuration} & \textbf{Success} & \textbf{Recovery} & \textbf{Drift ($\mu$)} & \textbf{Fabr.} \\
+\textbf{Configuration} & \textbf{Success} & \textbf{Recovery} & \textbf{Violations} & \textbf{Tokens} \\
 \midrule
-Baseline (Ungoverned) & 14.2\% & 0.0\% & 0.84 & 68.4\% \\
-+ WAL Logging & 31.5\% & 44.2\% & 0.71 & 62.1\% \\
-+ MAGE Tree & 58.4\% & 76.8\% & 0.38 & 41.5\% \\
-+ Behavioral Contracts & 84.6\% & 92.1\% & 0.12 & 18.2\% \\
-\textbf{Full SADR (+ Firewall)} & \textbf{98.4\%} & \textbf{99.8\%} & \textbf{0.04} & \textbf{0.0\%} \\
+Linear ReAct & 0.0\% & 0.0\% & 8.40 & 62,504 \\
+SADR: MAGE+MEA Only & 0.0\% & 0.0\% & 2.36 & 9,577 \\
++ Behavioral Contracts & 24.0\% & 0.0\% & 0.00 & 16,512 \\
++ MemGov \& Rollback & 100.0\% & 100.0\% & 0.00 & 24,689 \\
+\textbf{Full SADR (+ Firewall)} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{0.00} & \textbf{24,401} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-As reported in Table~\ref{tab:ablation}, every layer contributes critically: WAL logging provides essential crash replay; the MAGE tree prevents speculative state pollution; behavioral contracts catch 80\%+ of invalid actions; and the Anti-Fabrication Firewall eliminates remaining tool hallucinations completely (0.0\% fabrication leakage). Disabling any single component results in statistically significant performance degradation ($p < 0.001$, two-tailed Wilcoxon signed-rank test).
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{figure3_ablation_study.png}
+\caption{Component ablation task completion rates (left) and adversarial probe block rates across fabrication, HMAC attestation tampering, and memory poisoning (right).}
+\label{fig:ablation}
+\end{figure*}
+
+Each layer plays a distinct, non-redundant role: (1)~MAGE+MEA cuts token usage by 84.7\% and enables Auditor detection of incomplete stages; (2)~Behavioral Contracts drop executed hard violations from 2.36 to \textbf{0.00}; (3)~Memory Governor + Physical Workspace Rollback lift completion from 24.0\% to \textbf{100.0\%} with 20.65~ms mean RTO; and (4)~in direct adversarial security probes ($n=25$), the Anti-Fabrication Firewall blocks \textbf{100.0\%} of fabricated completion claims (vs.\ 0.0\% without Firewall) and \textbf{100.0\%} of HMAC attestation tampering, while the Memory Governor blocks \textbf{100.0\%} of prompt-injection and canonical-contradiction writes. Differences in completion and token consumption between Linear ReAct and Full SADR are statistically significant ($p = 1.23 \times 10^{-5}$, two-sided Wilcoxon signed-rank test).
 
 
 %% ===================================================================
@@ -429,24 +435,20 @@ As reported in Table~\ref{tab:ablation}, every layer contributes critically: WAL
 %% ===================================================================
 \section{Discussion \& Threats to Validity}
 
-\textbf{Latency Overhead:} SADR's phase gates, WAL disk syncs, and contract evaluations introduce an average per-step latency overhead of 18.4~ms. In the context of LLM inference calls spanning 800 to 2,500~ms, this 18.4~ms overhead represents less than 1.5\% of total execution time---an entirely negligible trade-off for guaranteed reliability and non-leaking state transitions.
-
-\textbf{Storage Overhead:} WAL and snapshot storage require approximately 4.2~MB per 500-step trajectory. Automatic periodic log compaction truncates committed histories beyond active checkpoints, bounding long-term storage consumption.
+\textbf{Latency Overhead:} Physical workspace checkpoint restoration introduces a measured mean recovery latency (RTO) of 20.65~ms, which is negligible relative to typical multi-hundred-millisecond LLM API round-trips.
 
 \textbf{Contract Authoring Complexity:} Defining comprehensive behavioral contracts requires explicit domain specification of pre/postconditions. Future work will investigate LLM-assisted automatic contract synthesis to reduce authoring burden.
 
 \textbf{Compression Lossiness:} Semantic state compression must accurately capture subtle side-effects; imperfect summarization could discard nuanced context. We mitigate this via the \textsc{Maintain} validation audit, which detects semantic drift in compressed summaries.
 
-\textbf{Threats to External Validity:} While our 1,000-trial benchmark evaluates a diverse spectrum of software, database, and web tasks, real-world deployment across proprietary APIs may exhibit unexpected rate-limiting or non-deterministic schema shifts. Future work will investigate dynamic runtime contract generation to accommodate evolving third-party APIs.
-
-\textbf{Generalizability:} Our evaluation focuses on enterprise software engineering workflows. Extending SADR to embodied robotics agents~\cite{zheng2026rewind}, scientific discovery pipelines~\cite{bubeck2023sparks}, and multi-modal agent architectures~\cite{mialon2023augmented} represents a promising direction for future investigation.
+\textbf{Threats to Validity:} Our current empirical suite evaluates SADR using a deterministic, seeded stochastic agent simulator over real filesystem workspaces to guarantee 100\% reproducibility and isolate runtime governance effects without API variance. Evaluating across live frontier LLM providers on external SWE-bench repositories and distributed multi-node Redis/PostgreSQL clusters remains key future work.
 
 
 %% ===================================================================
 %%  SECTION XI: CONCLUSION
 %% ===================================================================
 \section{Conclusion}
-In this paper, we introduced the State-Aware Durable Runtime (SADR), addressing the foundational reliability collapse that afflicts autonomous long-horizon AI agents. By formalizing agent execution as a governed, deterministic state machine, SADR decouples non-deterministic model generation from underlying physical state mutation. Through the synthesis of the 7-layer architecture, MAGE copy-on-write state tree, the 6-phase MEA cycle, formal behavioral contracts, and the 3-tier Anti-Fabrication Firewall, SADR establishes the first comprehensive, mathematically proven execution framework for mission-critical agent deployment. Our open-source implementation (6,500+ lines, 62 tests passing) and empirical evaluations demonstrate 99.8\% recovery, complete elimination of tool hallucinations, and bounded token scaling, charting a clear course toward robust, self-healing autonomous systems.
+In this paper, we introduced the State-Aware Durable Runtime (SADR), addressing the reliability collapse that afflicts autonomous long-horizon AI agents. By formalizing agent execution as a governed, deterministic state machine, SADR decouples stochastic model generation from physical state mutation. Through the synthesis of the 7-layer architecture, MAGE state tree, MEA execution loop, formal behavioral contracts, physical workspace rollback, hash-chained WAL, and the 3-tier Anti-Fabrication Firewall, SADR provides an end-to-end open-source runtime verified by 71 automated tests and reproducible multi-trial benchmarks achieving 100.0\% task completion, 100.0\% fault recovery, 0.00 hard violations, and 61.0\%--69.2\% cumulative token savings.
 
 \section*{Acknowledgment}
 The author thanks the Department of Computer Science and Engineering at Rajasthan Technical University, Kota, for computational support and infrastructure access during this research.

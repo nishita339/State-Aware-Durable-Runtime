@@ -25,9 +25,11 @@ References:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -116,12 +118,53 @@ class LineageEvent:
     payload: dict[str, Any] = field(default_factory=dict)
     actor: str = "system"
     severity: str = "info"
+    sequence_id: int = 0
+    prev_hash: str = ""
+    event_hash: str = ""
+    crc32: str = ""
 
     def __post_init__(self) -> None:
         if self.event_type not in EVENT_TYPES:
             logger.warning("Unknown event type: %s", self.event_type)
         if self.actor not in ACTORS:
             logger.warning("Unknown actor: %s", self.actor)
+
+    def canonical_body(self) -> str:
+        """Canonical JSON body covered by CRC32 and SHA-256 hash chain."""
+        return json.dumps(
+            {
+                "event_id": self.event_id,
+                "session_id": self.session_id,
+                "timestamp": self.timestamp.isoformat(),
+                "event_type": self.event_type,
+                "node_id": self.node_id,
+                "parent_event_id": self.parent_event_id,
+                "payload": self.payload,
+                "actor": self.actor,
+                "severity": self.severity,
+                "sequence_id": self.sequence_id,
+                "prev_hash": self.prev_hash,
+            },
+            sort_keys=True,
+            default=str,
+        )
+
+    def seal(self, sequence_id: int, prev_hash: str) -> None:
+        """Compute sequence number, hash-chain link, and CRC32 checksum."""
+        self.sequence_id = sequence_id
+        self.prev_hash = prev_hash
+        body = self.canonical_body().encode("utf-8")
+        self.crc32 = f"{zlib.crc32(body) & 0xFFFFFFFF:08x}"
+        self.event_hash = hashlib.sha256(body).hexdigest()
+
+    def verify_seal(self) -> bool:
+        """Verify CRC32 checksum and SHA-256 event hash match the canonical body."""
+        if not self.event_hash or not self.crc32:
+            return False
+        body = self.canonical_body().encode("utf-8")
+        expected_crc = f"{zlib.crc32(body) & 0xFFFFFFFF:08x}"
+        expected_hash = hashlib.sha256(body).hexdigest()
+        return self.crc32 == expected_crc and self.event_hash == expected_hash
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -134,6 +177,10 @@ class LineageEvent:
             "payload": self.payload,
             "actor": self.actor,
             "severity": self.severity,
+            "sequence_id": self.sequence_id,
+            "prev_hash": self.prev_hash,
+            "event_hash": self.event_hash,
+            "crc32": self.crc32,
         }
 
     @classmethod
@@ -154,6 +201,10 @@ class LineageEvent:
             payload=data.get("payload", {}),
             actor=data.get("actor", "system"),
             severity=data.get("severity", "info"),
+            sequence_id=int(data.get("sequence_id", 0)),
+            prev_hash=data.get("prev_hash", ""),
+            event_hash=data.get("event_hash", ""),
+            crc32=data.get("crc32", ""),
         )
 
     def to_json(self) -> str:
@@ -176,21 +227,39 @@ class LineageLogger:
     statistics for runtime analysis.
     """
 
-    def __init__(self, log_dir: Path, session_id: str) -> None:
+    GENESIS_HASH = "0" * 64
+
+    def __init__(
+        self,
+        log_dir: Path,
+        session_id: str,
+        emit_start: bool = True,
+    ) -> None:
         self._log_dir = log_dir
         self._log_dir.mkdir(parents=True, exist_ok=True)
         self._session_id = session_id
         self._log_file = self._log_dir / f"lineage_{session_id}.jsonl"
         self._event_count = 0
         self._events_cache: list[LineageEvent] = []
+        self._last_hash = self.GENESIS_HASH
+        self._next_seq = 0
 
-        # Emit session start event
-        self.emit(LineageEvent(
-            session_id=session_id,
-            event_type="session_started",
-            actor="system",
-            payload={"log_file": str(self._log_file)},
-        ))
+        # Resume existing WAL sequence & chain tip if log already exists
+        if self._log_file.exists():
+            existing = self._load_events()
+            if existing:
+                self._event_count = len(existing)
+                self._next_seq = existing[-1].sequence_id + 1
+                self._last_hash = existing[-1].event_hash or self.GENESIS_HASH
+
+        # Emit session start event for new logs (or when explicitly requested)
+        if emit_start and not self._events_cache:
+            self.emit(LineageEvent(
+                session_id=session_id,
+                event_type="session_started",
+                actor="system",
+                payload={"log_file": str(self._log_file)},
+            ))
 
     @property
     def session_id(self) -> str:
@@ -200,17 +269,22 @@ class LineageLogger:
     def event_count(self) -> int:
         return self._event_count
 
+    @property
+    def head_hash(self) -> str:
+        return self._last_hash
+
     def emit(self, event: LineageEvent) -> None:
         """
-        Append an event to the JSONL log.
-
-        This is an atomic append operation — partial writes will not
-        corrupt the log file.
+        Append a hash-chained, CRC32-sealed event to the JSONL WAL.
         """
         if not event.session_id:
             event.session_id = self._session_id
 
-        # Atomic append
+        event.seal(sequence_id=self._next_seq, prev_hash=self._last_hash)
+        self._next_seq += 1
+        self._last_hash = event.event_hash
+
+        # Atomic append with fsync
         line = event.to_json() + "\n"
         with open(self._log_file, "a", encoding="utf-8") as f:
             f.write(line)
@@ -222,6 +296,74 @@ class LineageLogger:
 
         if event.severity in ("error", "critical"):
             logger.warning("Lineage [%s]: %s — %s", event.severity, event.event_type, event.payload)
+
+    def verify_integrity(self) -> tuple[bool, list[str]]:
+        """
+        Verify CRC32 checksums, SHA-256 event hashes, and hash-chain continuity
+        across the entire WAL from genesis to head.
+        """
+        events = self._load_events()
+        errors: list[str] = []
+        expected_prev = self.GENESIS_HASH
+
+        for idx, event in enumerate(events):
+            if event.sequence_id != idx:
+                errors.append(f"Sequence gap at index {idx}: got sequence_id={event.sequence_id}")
+            if event.prev_hash != expected_prev:
+                errors.append(
+                    f"Hash chain break at seq {idx} ({event.event_id}): "
+                    f"expected prev_hash={expected_prev[:12]}, got={event.prev_hash[:12]}"
+                )
+            if not event.verify_seal():
+                errors.append(f"Checksum/hash tamper detected at seq {idx} ({event.event_id})")
+            expected_prev = event.event_hash
+
+        return len(errors) == 0, errors
+
+    def replay(self) -> dict[str, Any]:
+        """
+        Deterministically replay the verified WAL to reconstruct execution state,
+        action sequence, contract violations, and rollback points.
+        """
+        ok, integrity_errors = self.verify_integrity()
+        events = self._load_events()
+
+        reconstructed_state: dict[str, Any] = {}
+        timeline: list[dict[str, Any]] = []
+        violations: list[dict[str, Any]] = []
+        rollbacks: list[dict[str, Any]] = []
+
+        for event in events:
+            timeline.append({
+                "seq": event.sequence_id,
+                "event_id": event.event_id,
+                "event_type": event.event_type,
+                "actor": event.actor,
+                "node_id": event.node_id,
+                "hash": event.event_hash[:12],
+            })
+            if event.event_type == "state_committed" and isinstance(event.payload, dict):
+                diff = event.payload.get("state_diff")
+                if isinstance(diff, dict):
+                    reconstructed_state.update(diff)
+            elif event.event_type == "session_ended" and isinstance(event.payload, dict):
+                reconstructed_state.update(event.payload)
+            elif event.event_type in ("contract_violated", "action_blocked"):
+                violations.append({"seq": event.sequence_id, "type": event.event_type, "payload": event.payload})
+            elif event.event_type in ("recovery_initiated", "rollback_executed"):
+                rollbacks.append({"seq": event.sequence_id, "type": event.event_type, "payload": event.payload})
+
+        return {
+            "session_id": self._session_id,
+            "integrity_verified": ok,
+            "integrity_errors": integrity_errors,
+            "total_events": len(events),
+            "head_hash": events[-1].event_hash if events else self.GENESIS_HASH,
+            "reconstructed_state": reconstructed_state,
+            "violations_count": len(violations),
+            "rollbacks_count": len(rollbacks),
+            "timeline": timeline,
+        }
 
     def query(
         self,

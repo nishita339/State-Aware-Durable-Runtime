@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -46,6 +47,7 @@ __all__ = [
     "StateNode",
     "StateTree",
     "StateStore",
+    "SQLiteStateStore",
 ]
 
 
@@ -570,3 +572,84 @@ class StateStore:
             logger.info("StateStore: Deleted session '%s'", session_id)
             return True
         return False
+
+
+class SQLiteStateStore:
+    """
+    Transactional SQLite-backed persistence layer for MAGE StateTrees.
+
+    Guarantees ACID commits via WAL-mode SQLite without external DB servers.
+    """
+
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = db_path
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self._db_path))
+        conn.execute("PRAGMA journal_mode=WAL;")
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS state_trees (
+                    session_id TEXT PRIMARY KEY,
+                    active_node_id TEXT NOT NULL,
+                    total_nodes INTEGER NOT NULL,
+                    saved_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                )
+                """
+            )
+            conn.commit()
+
+    def save(self, tree: StateTree, session_id: str = "default") -> Path:
+        """Persist the state tree inside a single ACID SQLite transaction."""
+        checkpoint = tree.to_checkpoint()
+        checkpoint["session_id"] = session_id
+        saved_at = datetime.now(timezone.utc).isoformat()
+        checkpoint["saved_at"] = saved_at
+        payload = json.dumps(checkpoint, default=str)
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO state_trees (session_id, active_node_id, total_nodes, saved_at, payload_json)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    active_node_id = excluded.active_node_id,
+                    total_nodes = excluded.total_nodes,
+                    saved_at = excluded.saved_at,
+                    payload_json = excluded.payload_json
+                """,
+                (session_id, str(tree.active_node_id), tree.total_nodes, saved_at, payload),
+            )
+            conn.commit()
+        return self._db_path
+
+    def load(self, session_id: str = "default") -> StateTree:
+        """Load a state tree from SQLite."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM state_trees WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            raise FileNotFoundError(f"No saved state for session '{session_id}' in {self._db_path}")
+        return StateTree.from_checkpoint(json.loads(row[0]))
+
+    def list_sessions(self) -> list[str]:
+        """List all saved session IDs."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT session_id FROM state_trees ORDER BY session_id").fetchall()
+        return [r[0] for r in rows]
+
+    def delete(self, session_id: str) -> bool:
+        """Delete a saved session."""
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM state_trees WHERE session_id = ?", (session_id,))
+            conn.commit()
+            return cur.rowcount > 0

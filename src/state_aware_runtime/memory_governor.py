@@ -293,31 +293,41 @@ class WriteValidator:
     ) -> Optional[MemoryEntry]:
         """Detect if *new_entry* contradicts any CANONICAL memory.
 
-        A contradiction is detected when the similarity between a new
-        non-canonical entry and a canonical entry exceeds the poisoning
-        threshold AND the entries share overlapping tags, suggesting they
-        describe the same subject differently.
-
-        Args:
-            new_entry: Proposed memory entry.
-            existing:  Current memory store.
-
-        Returns:
-            The first contradicting canonical ``MemoryEntry``, or ``None``.
+        Checks both high-similarity overlap and semantic conflict markers:
+        - Negation polarity flip (e.g., "is valid" vs "is not valid")
+        - Numeric / port / version mismatch on the same subject tokens
         """
         if new_entry.tier is MemoryTier.CANONICAL:
             return None  # canonical-vs-canonical is a merge, not contradiction
+
+        new_neg = self._has_negation(new_entry.content)
+        new_nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", new_entry.content))
 
         for mem in existing:
             if mem.tier is not MemoryTier.CANONICAL:
                 continue
             sim = self.compute_similarity(new_entry.content, mem.content)
-            # High similarity but different content → likely contradiction
-            if sim >= self._policy.poisoning_similarity_threshold:
-                # Check tag overlap for topical relevance
-                if set(new_entry.tags) & set(mem.tags) or sim >= 0.95:
+            shared_tags = bool(set(new_entry.tags) & set(mem.tags))
+
+            # Polarity or numeric value conflict on topically similar canonical fact
+            if sim >= 0.45 or shared_tags:
+                mem_neg = self._has_negation(mem.content)
+                mem_nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", mem.content))
+                if new_neg != mem_neg and sim >= 0.45:
                     return mem
+                if new_nums and mem_nums and new_nums != mem_nums and sim >= 0.50:
+                    return mem
+
+            # High similarity but non-identical content with canonical truth
+            if sim >= self._policy.poisoning_similarity_threshold:
+                if new_entry.content.strip().lower() != mem.content.strip().lower():
+                    if shared_tags or sim >= 0.90:
+                        return mem
         return None
+
+    @staticmethod
+    def _has_negation(text: str) -> bool:
+        return bool(re.search(r"\b(not|never|no|false|fail(?:ed|ing)?|invalid|disabled|offline)\b", text, re.IGNORECASE))
 
     def detect_poisoning_patterns(self, content: str) -> bool:
         """Check content for known injection / manipulation patterns.
@@ -338,28 +348,36 @@ class WriteValidator:
         return False
 
     def compute_similarity(self, text_a: str, text_b: str) -> float:
-        """Compute a simple token-overlap (Jaccard) similarity score.
+        """Compute cosine similarity over token unigrams + character 3-grams.
 
-        Uses whitespace-tokenised, case-folded token sets.  This is a
-        lightweight stand-in for embedding-based similarity; it requires
-        no external model and is deterministic.
-
-        Args:
-            text_a: First text.
-            text_b: Second text.
-
-        Returns:
-            Jaccard similarity in [0.0, 1.0].
+        Deterministic, zero-dependency semantic+lexical similarity in [0.0, 1.0].
         """
-        tokens_a = set(text_a.lower().split())
-        tokens_b = set(text_b.lower().split())
-        if not tokens_a and not tokens_b:
+        import math
+
+        vec_a = self._featurize(text_a)
+        vec_b = self._featurize(text_b)
+        if not vec_a and not vec_b:
             return 1.0
-        if not tokens_a or not tokens_b:
+        if not vec_a or not vec_b:
             return 0.0
-        intersection = tokens_a & tokens_b
-        union = tokens_a | tokens_b
-        return len(intersection) / len(union)
+
+        dot = sum(vec_a[k] * vec_b.get(k, 0.0) for k in vec_a)
+        norm_a = math.sqrt(sum(v * v for v in vec_a.values()))
+        norm_b = math.sqrt(sum(v * v for v in vec_b.values()))
+        if norm_a == 0.0 or norm_b == 0.0:
+            return 0.0
+        return min(1.0, dot / (norm_a * norm_b))
+
+    @staticmethod
+    def _featurize(text: str) -> dict[str, float]:
+        tokens = re.findall(r"[a-z0-9_./:-]+", text.lower())
+        counts: Counter[str] = Counter()
+        for tok in tokens:
+            counts[f"w:{tok}"] += 1.0
+            if len(tok) >= 3:
+                for i in range(len(tok) - 2):
+                    counts[f"c:{tok[i:i+3]}"] += 0.5
+        return dict(counts)
 
 
 # ============================================================================

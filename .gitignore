@@ -29,6 +29,13 @@ logs/
 demo_logs/
 *.jsonl
 
+# Frontend dependencies
+frontend/node_modules/
+
+# Local reference literature & draft reports
+Long-Horizon/
+report/
+
 # Operating System files
 .DS_Store
 Thumbs.db

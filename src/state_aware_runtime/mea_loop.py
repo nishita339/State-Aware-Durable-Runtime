@@ -26,10 +26,13 @@ References:
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional, Protocol
 
 from state_aware_runtime.config import (
@@ -159,6 +162,8 @@ class SubtaskResult:
     failure_reason: str = ""
     recovery_action: RecoveryStrategy = RecoveryStrategy.RETRY
     verified: bool = False
+    context_tokens_per_step: list[int] = field(default_factory=list)
+    peak_context_tokens: int = 0
 
 
 @dataclass
@@ -175,6 +180,8 @@ class MEAResult:
     drift_score: float = 0.0
     completion_verified: bool = False
     error: str = ""
+    context_tokens_per_step: list[int] = field(default_factory=list)
+    peak_context_tokens: int = 0
 
 
 class Manager:
@@ -342,6 +349,7 @@ class Executor:
 
         result = SubtaskResult(subtask=subtask)
         actions_executed: list[tuple[ActionProposal, ActionResult]] = []
+        consecutive_blocks = 0
 
         for step in range(subtask.max_actions):
             # Check resource bounds
@@ -356,6 +364,12 @@ class Executor:
                 logger.warning("Executor: Timeout at step %d", step)
                 break
 
+            # Measure actual bounded working context size for this step
+            ctx_tokens = max(1, (len(json.dumps(context, default=str)) + 3) // 4)
+            result.context_tokens_per_step.append(ctx_tokens)
+            if ctx_tokens > result.peak_context_tokens:
+                result.peak_context_tokens = ctx_tokens
+
             # ---- Step 1: Agent proposes an action ----
             try:
                 action = agent.propose_action(subtask, context)
@@ -366,17 +380,35 @@ class Executor:
 
             # ---- Step 2: Pre-action gate (contract enforcement) ----
             if pre_action_gate is not None:
-                verdict, reasons = pre_action_gate(action, context)
-                if verdict == ActionVerdict.BLOCK:
+                verdict, reasons = pre_action_gate(action, context.get("canonical_state", context))
+                if verdict in (ActionVerdict.BLOCK, ActionVerdict.REWRITE):
+                    consecutive_blocks += 1
                     logger.warning(
-                        "Executor: Action BLOCKED by contract: %s", "; ".join(reasons)
+                        "Executor: Action %s by contract: %s",
+                        verdict.name,
+                        "; ".join(reasons),
                     )
-                    # Don't execute, but don't count as failure — agent should try again
+                    feedback = list(context.get("blocked_feedback", []))
+                    feedback.append({
+                        "tool": action.tool_name,
+                        "verdict": verdict.name,
+                        "reasons": reasons,
+                    })
+                    context["blocked_feedback"] = feedback[-3:]
+                    context["last_verdict"] = verdict.name
+                    context["last_block_reasons"] = reasons
+                    if consecutive_blocks >= 3:
+                        result.failure_reason = (
+                            f"Action repeatedly blocked ({verdict.name}): {'; '.join(reasons)}"
+                        )
+                        result.recovery_action = RecoveryStrategy.BRANCH
+                        break
                     continue
                 elif verdict == ActionVerdict.ROLLBACK:
                     result.failure_reason = f"Contract triggered rollback: {'; '.join(reasons)}"
                     result.recovery_action = RecoveryStrategy.ROLLBACK
                     break
+            consecutive_blocks = 0
 
             # ---- Step 3: Execute the approved action ----
             try:
@@ -389,9 +421,19 @@ class Executor:
                 )
                 logger.error("Executor: Action execution failed: %s", e)
 
+            if action_result.tokens_used == 0:
+                adapter_tokens = int(getattr(agent, "last_tokens_used", 0) or action.estimated_cost or ctx_tokens)
+                action_result.tokens_used = adapter_tokens
+
             result.actions_taken += 1
             result.tokens_used += action_result.tokens_used
             actions_executed.append((action, action_result))
+
+            if action_result.success and action_result.state_diff:
+                result.state_changes.update(action_result.state_diff)
+                canon = context.get("canonical_state")
+                if isinstance(canon, dict):
+                    canon.update(action_result.state_diff)
 
             # ---- Step 4: Action-time invariant monitoring ----
             if action_monitor is not None:
@@ -411,10 +453,9 @@ class Executor:
 
             # ---- Step 6: Check if agent claims completion ----
             if action_result.success:
-                completion = agent.claim_completion(subtask, context)
+                completion = agent.claim_completion(subtask, context.get("canonical_state", context))
                 if completion.get("completed", False):
                     result.success = True
-                    result.state_changes = action_result.state_diff
                     logger.info(
                         "Executor: Subtask completed in %d actions", result.actions_taken
                     )
@@ -545,26 +586,106 @@ class Auditor:
         self, postcondition: str, env_state: dict[str, Any]
     ) -> bool:
         """
-        Check a postcondition against environment state.
+        Deterministically evaluate a postcondition, invariant, or criterion
+        against the observed environment state.
 
-        In a full implementation, postconditions would be executable
-        predicates. Here we check if the environment contains matching
-        evidence based on key presence and simple pattern matching.
+        Supports:
+          1. Filesystem checks: ``file:<relative_or_abs_path>``
+          2. Negation checks: ``not <key>``
+          3. Structured predicates: ``==``, ``!=``, ``>=``, ``<=``, ``>``, ``<``, ``=``
+          4. Exact key truthiness or grounded token match against truthy state entries.
+
+        Never blindly falls back to ``len(env_state) > 0``.
         """
-        # Check if any state key contains evidence matching the postcondition
-        postcond_lower = postcondition.lower()
-        for key, value in env_state.items():
-            if key.lower() in postcond_lower or postcond_lower in str(value).lower():
-                return True
-        # If postconditions are structured as key=value checks
-        if "=" in postcondition:
-            key, expected = postcondition.split("=", 1)
-            key = key.strip()
-            expected = expected.strip()
-            actual = env_state.get(key)
-            if actual is not None and str(actual).strip() == expected:
-                return True
-        return len(env_state) > 0  # Fallback: environment has state
+        expr = postcondition.strip()
+        if not expr:
+            return False
+
+        # 1. File existence check
+        if expr.lower().startswith("file:"):
+            rel_path = expr[5:].strip()
+            target = Path(rel_path)
+            if not target.is_absolute():
+                target = self._config.workspace_dir / target
+            return target.exists()
+
+        # 2. Negation check
+        if expr.lower().startswith("not "):
+            key = expr[4:].strip()
+            return not bool(env_state.get(key, False))
+
+        # 3. Direct literal key match (e.g. "requirements_analyzed = true" stored as key)
+        if expr in env_state:
+            return bool(env_state[expr])
+
+        # 4. Structured comparison predicates
+        for op in ("==", "!=", ">=", "<=", ">", "<", "="):
+            if op in expr:
+                key_raw, expected_raw = expr.split(op, 1)
+                key = key_raw.strip()
+                expected_str = expected_raw.strip()
+                if key not in env_state:
+                    return False
+                actual = env_state[key]
+                return self._compare_values(actual, expected_str, op)
+
+        # 5. Grounded semantic token match against truthy state keys/values
+        stop_words = {"the", "and", "for", "with", "all", "are", "must", "that", "this", "from"}
+        tokens = [
+            t for t in re.findall(r"[a-z0-9]+", expr.lower())
+            if len(t) >= 3 and t not in stop_words
+        ]
+        if not tokens:
+            return False
+
+        def _stem(tok: str) -> str:
+            return tok[:5] if len(tok) > 5 else tok
+
+        expr_stems = {_stem(t) for t in tokens}
+        matched_truthy = False
+        for k, v in env_state.items():
+            k_tokens = [t for t in re.findall(r"[a-z0-9]+", str(k).lower()) if len(t) >= 3]
+            v_tokens = [t for t in re.findall(r"[a-z0-9]+", str(v).lower()) if len(t) >= 3]
+            kv_stems = {_stem(t) for t in k_tokens + v_tokens}
+            if expr_stems & kv_stems:
+                if isinstance(v, bool) and v is False:
+                    return False
+                if v is not None and v is not False:
+                    matched_truthy = True
+
+        return matched_truthy
+
+    @staticmethod
+    def _compare_values(actual: Any, expected_str: str, op: str) -> bool:
+        """Compare actual environment value against expected string using operator."""
+        exp_lower = expected_str.lower()
+        if exp_lower in ("true", "false"):
+            exp_val: Any = exp_lower == "true"
+            act_val: Any = bool(actual) if not isinstance(actual, str) else actual.lower() == "true"
+        else:
+            try:
+                exp_val = float(expected_str)
+                act_val = float(actual)
+            except (TypeError, ValueError):
+                exp_val = expected_str
+                act_val = str(actual).strip()
+
+        if op in ("=", "=="):
+            return act_val == exp_val
+        if op == "!=":
+            return act_val != exp_val
+        try:
+            if op == ">=":
+                return act_val >= exp_val
+            if op == "<=":
+                return act_val <= exp_val
+            if op == ">":
+                return act_val > exp_val
+            if op == "<":
+                return act_val < exp_val
+        except TypeError:
+            return False
+        return False
 
     def _check_invariant(
         self, invariant: str, env_state: dict[str, Any]
@@ -628,6 +749,9 @@ class MEALoop:
             Callable[[ActionProposal, dict], tuple[ActionVerdict, list[str]]]
         ] = None
         self._action_monitor: Optional[Callable[[dict], tuple[bool, list[str]]]] = None
+        self._memory_reader: Optional[Callable[[str], list[str]]] = None
+        self._completed_milestones: list[str] = []
+        self._archived_milestone_count: int = 0
 
     # ---- Integration Hooks ----
 
@@ -642,6 +766,12 @@ class MEALoop:
     ) -> None:
         """Connect the ContractEngine's invariant monitor."""
         self._action_monitor = monitor
+
+    def set_memory_reader(
+        self, reader: Callable[[str], list[str]]
+    ) -> None:
+        """Connect a bounded memory retrieval function for O(1) context injection."""
+        self._memory_reader = reader
 
     def set_on_subtask_start(self, callback: Callable[[SubtaskContract], None]) -> None:
         self._on_subtask_start = callback
@@ -705,8 +835,10 @@ class MEALoop:
 
         current_state = initial_state or tool_executor.get_environment_state()
         completed_summary = ""
-        revision_attempts = 0
-        max_revisions = 3
+        subtask_revisions: dict[int, int] = {}
+        max_revisions_per_subtask = 3
+        total_revisions = 0
+        max_total_revisions = 25
 
         # ---- Phase 1: Manager creates initial plan ----
         subtasks = self._manager.create_subtask(
@@ -779,6 +911,9 @@ class MEALoop:
                 result.subtask_results.append(subtask_result)
                 result.total_actions += subtask_result.actions_taken
                 result.total_tokens += subtask_result.tokens_used
+                result.context_tokens_per_step.extend(subtask_result.context_tokens_per_step)
+                if subtask_result.peak_context_tokens > result.peak_context_tokens:
+                    result.peak_context_tokens = subtask_result.peak_context_tokens
 
                 if self._on_subtask_complete is not None:
                     self._on_subtask_complete(subtask_result)
@@ -797,25 +932,28 @@ class MEALoop:
                 result.subtask_results.append(subtask_result)
                 result.total_actions += subtask_result.actions_taken
                 result.total_tokens += subtask_result.tokens_used
+                result.context_tokens_per_step.extend(subtask_result.context_tokens_per_step)
+                if subtask_result.peak_context_tokens > result.peak_context_tokens:
+                    result.peak_context_tokens = subtask_result.peak_context_tokens
 
                 recovery_strategy, recovery_context = self._determine_recovery(
                     subtask_result
                 )
 
+                sub_rev = subtask_revisions.get(subtask_index, 0)
                 if recovery_strategy == RecoveryStrategy.RETRY:
-                    if revision_attempts < max_revisions:
-                        revision_attempts += 1
-                        logger.info("MEA Loop: Retrying subtask (attempt %d)", revision_attempts)
-                        # Don't increment subtask_index — retry same subtask
+                    if sub_rev < max_revisions_per_subtask and total_revisions < max_total_revisions:
+                        subtask_revisions[subtask_index] = sub_rev + 1
+                        total_revisions += 1
+                        logger.info("MEA Loop: Retrying subtask %d (attempt %d)", subtask_index, sub_rev + 1)
                         continue
                     else:
-                        # Exhausted retries, try replanning
                         recovery_strategy = RecoveryStrategy.BRANCH
 
                 if recovery_strategy == RecoveryStrategy.BRANCH:
-                    if revision_attempts < max_revisions:
-                        revision_attempts += 1
-                        # Manager creates revised plan
+                    if sub_rev < max_revisions_per_subtask and total_revisions < max_total_revisions:
+                        subtask_revisions[subtask_index] = sub_rev + 1
+                        total_revisions += 1
                         remaining_subtasks = self._manager.revise_plan(
                             agent,
                             subtask,
@@ -824,18 +962,22 @@ class MEALoop:
                             completed_summary,
                         )
                         if remaining_subtasks:
-                            subtasks = (
-                                subtasks[:subtask_index] + remaining_subtasks
-                            )
+                            subtasks = subtasks[:subtask_index] + remaining_subtasks
                             continue
                     recovery_strategy = RecoveryStrategy.ABORT
 
                 if recovery_strategy == RecoveryStrategy.ROLLBACK:
-                    if self._on_recovery_needed is not None:
-                        strategy, ctx = self._on_recovery_needed(subtask_result)
-                        if "restored_state" in ctx:
-                            current_state = ctx["restored_state"]
+                    if sub_rev < max_revisions_per_subtask and total_revisions < max_total_revisions:
+                        subtask_revisions[subtask_index] = sub_rev + 1
+                        total_revisions += 1
+                        if "restored_state" in recovery_context:
+                            current_state = recovery_context["restored_state"]
+                        elif self._on_recovery_needed is not None:
+                            _, ctx = self._on_recovery_needed(subtask_result)
+                            if "restored_state" in ctx:
+                                current_state = ctx["restored_state"]
                         continue
+                    recovery_strategy = RecoveryStrategy.ABORT
 
                 if recovery_strategy in (RecoveryStrategy.ESCALATE, RecoveryStrategy.ABORT):
                     result.error = (
@@ -881,15 +1023,21 @@ class MEALoop:
 
         Instead of accumulating full execution history, we reconstruct
         a clean context containing only decision-relevant information:
-        - Current canonical state
+        - Current canonical state (copy so mutations are controlled)
         - The subtask contract
-        - Compressed summary of completed work
+        - Fixed-window compressed summary of completed work
+        - Bounded top-k relevant memories (if memory reader connected)
         - NO raw execution traces from previous subtasks
         """
+        relevant_memories: list[str] = []
+        if self._memory_reader is not None:
+            relevant_memories = self._memory_reader(subtask.objective)[:5]
+
         return {
-            "canonical_state": current_state,
+            "canonical_state": dict(current_state),
             "subtask": subtask.to_dict(),
             "completed_work_summary": completed_summary,
+            "relevant_memories": relevant_memories,
             "remaining_action_budget": subtask.max_actions,
             "remaining_token_budget": subtask.max_tokens,
         }
@@ -901,19 +1049,28 @@ class MEALoop:
         result: SubtaskResult,
     ) -> str:
         """
-        Compress completed subtask into a brief summary.
+        Compress completed subtask into a strictly O(1) bounded summary window.
 
-        This is the "history discarding" step: raw execution traces
-        are discarded, and only a clean summary is retained.
+        Retains at most the 3 most recent milestone summaries and folds older
+        milestones into a fixed-size count header so summary size stays O(1).
         """
         new_entry = (
-            f"[COMPLETED] {subtask.objective} "
+            f"[COMPLETED] {subtask.objective[:100]} "
             f"({result.actions_taken} actions, "
             f"{'verified' if result.verified else 'unverified'})"
         )
-        if previous_summary:
-            return f"{previous_summary}\n{new_entry}"
-        return new_entry
+        self._completed_milestones.append(new_entry)
+        max_window = 3
+        if len(self._completed_milestones) > max_window:
+            overflow = len(self._completed_milestones) - max_window
+            self._archived_milestone_count += overflow
+            self._completed_milestones = self._completed_milestones[-max_window:]
+
+        parts: list[str] = []
+        if self._archived_milestone_count > 0:
+            parts.append(f"[ARCHIVE: {self._archived_milestone_count} earlier subtasks verified]")
+        parts.extend(self._completed_milestones)
+        return "\n".join(parts)
 
     def _determine_recovery(
         self, subtask_result: SubtaskResult

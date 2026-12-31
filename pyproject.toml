@@ -55,6 +55,9 @@ sadr = "state_aware_runtime.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+state_aware_runtime = ["server/static/*", "server/static/assets/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"

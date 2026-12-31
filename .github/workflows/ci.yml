@@ -30,7 +30,7 @@ jobs:
           pip install -e ".[dev,server]"
           pip install matplotlib
 
-      - name: Run Test Suite (62 assertions)
+      - name: Run Test Suite (71 assertions)
         run: |
           pytest tests/ -v
 
@@ -40,7 +40,24 @@ jobs:
 
       - name: Run Empirical Benchmark
         run: |
-          python benchmarks/run_experiment.py
+          python benchmarks/run_experiment.py --trials 5 --stages 8
+
+  frontend-build:
+    name: Build React + Tailwind Dashboard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install and Build Frontend
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
 
   docker-build:
     name: Build & Validate Docker Container

@@ -366,9 +366,12 @@ class StatefulRuntime:
         # ---- Step 2: Build MEA Loop with Component Integrations ----
         mea_loop = MEALoop(self._config)
 
-        # Wire contract engine into MEA loop
+        # Wire contract engine & memory reader into MEA loop
         mea_loop.set_pre_action_gate(self._pre_action_gate)
         mea_loop.set_action_monitor(self._action_monitor)
+        mea_loop.set_memory_reader(
+            lambda q: [m.content for m in self._memory_governor.read(q, limit=5)]
+        )
 
         # Wire lifecycle callbacks
         mea_loop.set_on_subtask_start(self._on_subtask_start)
@@ -433,6 +436,12 @@ class StatefulRuntime:
 
         # Attach metrics to result
         result.drift_score = self._session.metrics.average_drift_score
+        if result.context_tokens_per_step:
+            avg_ctx = sum(result.context_tokens_per_step) / len(result.context_tokens_per_step)
+            n = len(result.context_tokens_per_step)
+            linear_est = int(sum(avg_ctx + i * 350 for i in range(n)))
+            actual_ctx_sum = sum(result.context_tokens_per_step)
+            self._session.metrics.context_tokens_saved = max(0, linear_est - actual_ctx_sum)
 
         logger.info(
             "Runtime: Session %s %s in %.1fs (%d actions, %d tokens)",
@@ -492,6 +501,22 @@ class StatefulRuntime:
         actions, and drift state.
         """
         assert self._session is not None
+
+        # Tier 1 & Tier 2 Firewall pre-dispatch check (schema + workspace confinement)
+        fw_ok, fw_errors = self._firewall.validate_tool_call(action)
+        if not fw_ok:
+            self._session.metrics.total_contract_checks += 1
+            self._session.metrics.actions_blocked += 1
+            self._session.metrics.hard_violations += len(fw_errors)
+            if self._lineage:
+                self._lineage.emit(LineageEvent(
+                    session_id=self._session.session_id,
+                    event_type="action_blocked",
+                    actor="firewall",
+                    payload={"action_id": action.action_id, "reasons": fw_errors},
+                    severity="warning",
+                ))
+            return ActionVerdict.BLOCK, fw_errors
 
         verdict, reasons = self._contract_engine.evaluate_proposal(action, state)
         self._session.metrics.total_contract_checks += 1
@@ -601,12 +626,31 @@ class StatefulRuntime:
             elif verdict == MemoryVerdict.QUARANTINE:
                 self._session.metrics.memory_quarantines += 1
 
-        # Post-action contract audit
-        pre_state = active_node.state_data
+        # Post-action contract audit & canonical state update
+        pre_state = dict(active_node.state_data)
         post_state = {**pre_state, **result.state_diff}
+        if result.success and result.state_diff:
+            active_node.state_data.update(result.state_diff)
+
+        # Record step in Rewind-IL self-consistency monitor
+        self._recovery_engine.consistency_monitor.record_step(
+            action=action.to_dict(),
+            result=result.to_dict(),
+            state=post_state,
+        )
+
         audit_verdict, audit_reasons = self._contract_engine.audit_result(
             action, result, pre_state, post_state
         )
+
+        # Update drift metrics per action
+        drift_status = self._contract_engine.get_drift_status()
+        current_drift = drift_status.get("current_drift", 0.0)
+        self._session.metrics.average_drift_score = current_drift
+        if current_drift > self._session.metrics.peak_drift_score:
+            self._session.metrics.peak_drift_score = current_drift
+        if not drift_status.get("within_bounds", True):
+            self._session.metrics.drift_violations += 1
 
         if audit_verdict == ActionVerdict.BLOCK:
             self._session.metrics.hard_violations += 1
@@ -669,8 +713,9 @@ class StatefulRuntime:
         """
         assert self._session is not None
 
+        subtask_id = getattr(getattr(subtask_result, "subtask", None), "subtask_id", "unknown")
         failure_info = {
-            "action": {},
+            "action": {"action_id": subtask_id, "subtask_id": subtask_id},
             "error": getattr(subtask_result, "failure_reason", "Unknown"),
         }
 
@@ -682,8 +727,22 @@ class StatefulRuntime:
 
         self._session.metrics.total_failures += 1
 
-        if strategy == RecoveryStrategy.ROLLBACK:
-            self._session.metrics.rollbacks += 1
+        if strategy in (RecoveryStrategy.ROLLBACK, RecoveryStrategy.BRANCH):
+            if strategy == RecoveryStrategy.ROLLBACK:
+                self._session.metrics.rollbacks += 1
+            context["workspace_dir"] = self._config.workspace_dir
+            exec_res = self._recovery_engine.execute_recovery(strategy, context)
+            if exec_res.get("success") and "restored_state" in exec_res:
+                rs = exec_res["restored_state"]
+                mem_snap = rs.get("memory_snapshot")
+                if mem_snap:
+                    self._memory_governor.from_checkpoint(mem_snap)
+            elif strategy == RecoveryStrategy.BRANCH:
+                latest_ckpt = self._recovery_engine.checkpoint_manager.get_latest()
+                if latest_ckpt is not None:
+                    self._recovery_engine.checkpoint_manager.restore_workspace(
+                        latest_ckpt, self._config.workspace_dir
+                    )
             # Revise the state tree — isolate failed branch
             active_id = self._session.state_tree.active_node_id
             try:
@@ -803,12 +862,9 @@ class StatefulRuntime:
         if self._session is None:
             return RuntimeMetrics()
 
-        # Update compliance rate
+        # Sync compliance rate and drift from ContractEngine
         m = self._session.metrics
-        if m.total_contract_checks > 0:
-            m.compliance_rate = 1.0 - (
-                (m.hard_violations + m.soft_violations) / m.total_contract_checks
-            )
+        m.compliance_rate = self._contract_engine.compliance_rate
 
         return m
 

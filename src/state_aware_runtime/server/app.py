@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 from state_aware_runtime import __version__
@@ -69,6 +70,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Mount Vite-built React + Tailwind static assets
+_static_assets_dir = Path(__file__).parent / "static" / "assets"
+if _static_assets_dir.exists():
+    app.mount("/assets", StaticFiles(directory=str(_static_assets_dir)), name="static-assets")
 
 
 # ============================================================================
@@ -309,6 +315,28 @@ async def get_lineage(session_id: str, limit: int = 50) -> list[LineageEventResp
         )
         for e in events
     ]
+
+
+@app.get("/v1/sessions/{session_id}/replay", tags=["Lineage"])
+async def replay_session_wal(session_id: str) -> dict[str, Any]:
+    """Verify CRC32 + SHA-256 hash chain and deterministically replay WAL."""
+    ctx = await state_manager.get_session(session_id)
+    if not ctx:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    return ctx.lineage.replay()
+
+
+@app.get("/v1/sessions/{session_id}/memory", tags=["Governance"])
+async def get_session_memory(session_id: str) -> dict[str, Any]:
+    """Return MemoryGovernor tier stats and quarantined entries for inspection."""
+    ctx = await state_manager.get_session(session_id)
+    if not ctx:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    return {
+        "stats": ctx.memory_governor.get_stats(),
+        "quarantined": [m.to_dict() for m in ctx.memory_governor.get_quarantined()],
+        "canonical": ctx.memory_governor.get_canonical_state(),
+    }
 
 
 # ============================================================================
