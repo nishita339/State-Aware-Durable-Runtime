@@ -32,8 +32,9 @@ demo_logs/
 # Frontend dependencies
 frontend/node_modules/
 
-# Local reference literature & draft reports
+# Local reference literature, manuscripts & draft reports
 Long-Horizon/
+paper/
 report/
 
 # Operating System files

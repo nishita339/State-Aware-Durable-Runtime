@@ -1,97 +1,108 @@
 # State-Aware Durable Runtime (SADR)
 
-**A Unified Runtime Architecture for Reliable, Long-Horizon AI Agents with $\mathcal{O}(1)$ Working Context, Formal Behavioral Contracts, and Anti-Fabrication Guarantees.**
+**A Governed, State-Externalized Execution Runtime for Long-Horizon AI Agents with $\mathcal{O}(1)$ Working Context Projection, Formal Behavioral Contracts, Physical Workspace Rollback, and Cryptographic Auditability.**
 
 [![Tests](https://img.shields.io/badge/tests-71%20passed-brightgreen?style=flat-square&logo=pytest)](https://github.com/nishita339/State-Aware-Durable-Runtime)
-[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.14-blue?style=flat-square&logo=python)](https://github.com/nishita339/State-Aware-Runtime)
-[![FastAPI](https://img.shields.io/badge/server-FastAPI%20%2B%20WebSockets-009688?style=flat-square&logo=fastapi)](https://github.com/nishita339/State-Aware-Runtime)
-[![Docker](https://img.shields.io/badge/docker-ready-2496ED?style=flat-square&logo=docker)](https://github.com/nishita339/State-Aware-Runtime)
-[![Kubernetes](https://img.shields.io/badge/kubernetes-HPA%20ready-326CE5?style=flat-square&logo=kubernetes)](https://github.com/nishita339/State-Aware-Runtime)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.14-blue?style=flat-square&logo=python)](https://github.com/nishita339/State-Aware-Durable-Runtime)
+[![FastAPI](https://img.shields.io/badge/server-FastAPI%20%2B%20WebSockets-009688?style=flat-square&logo=fastapi)](https://github.com/nishita339/State-Aware-Durable-Runtime)
+[![Frontend](https://img.shields.io/badge/dashboard-React%20%2B%20Tailwind%20CSS-38bdf8?style=flat-square&logo=react)](https://github.com/nishita339/State-Aware-Durable-Runtime)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
 ---
 
-## 📌 Executive Summary
+## Overview
 
-Current autonomous AI agents suffer catastrophic reliability drops when tasked with long-horizon execution (30–50+ sequential steps). Standard benchmark failure rates illustrate the severity of this breakdown:
+Autonomous LLM agents frequently fail over extended multi-step trajectories because standard frameworks treat the **conversation transcript as the primary state store**. As execution horizons grow:
 
-| Benchmark | Best Model Success Rate | Dominant Failure Mode |
-|:---|:---:|:---|
-| **Long-Horizon-Terminal-Bench** | **15.2%** | Context rot, attention dilution, goal drift |
-| **Tool Decathlon** | **38.6%** | Cascading tool errors, planning degradation |
-| **Odysseys (Multi-Turn)** | **44.5%** | Memory-induced poisoning, stale observations |
-| **Workflow-GYM** | **30.67%** | Inability to selectively rollback failed branches |
+1. **Context Bloat & Attention Dilution:** Appending every thought, tool call, and raw observation scales working context linearly per step ($\mathcal{O}(t^2)$ cumulative token processing).
+2. **Context & Memory Poisoning:** Prompt injections or erroneous tool outputs persist in the prompt window and corrupt downstream decisions.
+3. **Unchecked Speculative Mutations:** Partial writes or destructive commands mutate disk/environment state with no transactional rollback path.
+4. **Fabricated Completion Claims:** Agents declare tasks complete when physical environment state contradicts the claim.
 
-### The Root Cause: The "Transcript-as-State" Anti-Pattern
-Virtually all existing agent frameworks (LangChain, AutoGen, CrewAI, standard ReAct) treat the conversation transcript as the agent's primary state store. As trajectories lengthen:
-1. **Context Complexity explodes to $\mathcal{O}(t^2)$**, diluting the model's self-attention across historical tool outputs.
-2. **Context Poisoning occurs**: Intermediate hallucinated reasoning or bad tool results remain permanently in the context window.
-3. **Behavioral Drift accumulates**: The agent wanders from the initial objective without mathematically bounded guardrails.
-4. **Hallucinated Success**: Agents declare tasks complete when underlying environment state contradicts the claim.
-
-### The SADR Solution: State Management, Not Context Expansion
-**SADR (State-Aware Durable Runtime)** treats long-horizon agent reliability strictly as an **external state management and execution runtime problem**. It wraps stochastic LLMs inside a deterministic, multi-tiered supervisory harness inspired by distributed databases, operating systems, and temporal workflow engines:
+**SADR (State-Aware Durable Runtime)** solves this by treating long-horizon reliability as a **systems and state-management problem**. The LLM acts strictly as an untrusted, ephemeral *Proposer* inside a deterministic 7-layer supervisory runtime:
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                 LLM Decision Engine (Ephemeral)             │
-│    Proposes atomic actions; strictly prohibited from direct │
-│    state mutations or unverified task termination.          │
-└──────────────────────────────┬──────────────────────────────┘
-                               │ Proposes Action
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 Layer 3: Behavioral Contracts               │
-│   • Pre-Action Gate (Invariant / Precondition check)        │
-│   • Action-Time Monitor (Interception)                      │
-│   • Post-Action Auditor (Drift Bounded D* < 0.27)           │
-└──────────────────────────────┬──────────────────────────────┘
-                               │ Approved Action
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 Layer 1 & 2: MAGE State Plane               │
-│   • Hierarchical State Trees (Grow, Compress, Maintain,     │
-│     Revise) with O(1) decision-relevant context projection  │
-│   • MEA Loop (Manage ➔ Execute in fresh ctx ➔ Audit)        │
-└──────────────────────────────┬──────────────────────────────┘
-                               │ Verified State Diff
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 Layer 4: Memory Governor (SSGM)             │
-│   • Write-path regex/semantic anti-poisoning filter         │
-│   • Tiered decay (Episodic, Semantic, Procedural, Canonical)│
-│   • Quarantine holding zone for conflicting statements      │
-└──────────────────────────────┬──────────────────────────────┘
-                               │ State Checkpoint
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 Layer 5: Recovery Engine                    │
-│   • Semantics-aware checkpoints (Crab-style)                │
-│   • Rewind-IL self-consistency monitoring & loop detection  │
-│   • Automatic failed-branch isolation & rollback            │
-└──────────────────────────────┬──────────────────────────────┘
-                               │ Completion Claim
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 Layer 6: Anti-Fabrication Firewall          │
-│   • Ground-truth environment check verification             │
-│   • False "done" claims made structurally impossible        │
-└──────────────────────────────┬──────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 Layer 7: Causal Lineage Trail               │
-│   • Append-only JSONL audit DAG with cryptographic provenance│
-└─────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────┐
+│                   LLM Proposer (Ephemeral Context)                 │
+│   Proposes atomic actions; cannot directly mutate canonical state  │
+│   or bypass environment-grounded completion verification.          │
+└─────────────────────────────────┬──────────────────────────────────┘
+                                  │ ActionProposal
+                                  ▼
+┌────────────────────────────────────────────────────────────────────┐
+│  Layer 3: Behavioral Contracts & Drift Monitor (contracts.py)      │
+│   • PreActionGate (forbidden rules & preconditions before dispatch)│
+│   • ActionMonitor (mid-flight invariant assertions)                │
+│   • PostActionAudit (postconditions & sliding-window drift D*<0.27)│
+└─────────────────────────────────┬──────────────────────────────────┘
+                                  │ Approved Action
+                                  ▼
+┌────────────────────────────────────────────────────────────────────┐
+│  Layer 1 & 2: MAGE State Tree & MEA Loop (state_store.py, mea_loop)│
+│   • Manager -> Executor (fresh O(1) context) -> Deterministic      │
+│     Auditor evaluating workspace files & predicates                │
+│   • Hierarchical StateTree: Grow, Compress, Maintain, Revise       │
+│   • JSON StateStore + ACID WAL-mode SQLiteStateStore               │
+└─────────────────────────────────┬──────────────────────────────────┘
+                                  │ Verified State Diff
+                                  ▼
+┌────────────────────────────────────────────────────────────────────┐
+│  Layer 4: Memory Lifecycle Governor (memory_governor.py)           │
+│   • Write-path injection filter & polarity/numeric contradiction   │
+│     detection against Canonical ground truth                       │
+│   • Tiered decay (Episodic 15%, Semantic 2%, Procedural 0.5%)      │
+└─────────────────────────────────┬──────────────────────────────────┘
+                                  │ Checkpoint / Failure
+                                  ▼
+┌────────────────────────────────────────────────────────────────────┐
+│  Layer 5: Recovery Engine (recovery.py)                            │
+│   • Physical workspace file snapshots (SHA-256 + reversible bytes) │
+│   • Rewind-IL loop/cycle/regression detection                      │
+│   • Escalation: RETRY -> ROLLBACK -> BRANCH -> ESCALATE -> ABORT   │
+└─────────────────────────────────┬──────────────────────────────────┘
+                                  │ Completion Claim
+                                  ▼
+┌────────────────────────────────────────────────────────────────────┐
+│  Layer 6: 3-Tier Anti-Fabrication Firewall (firewall.py)           │
+│   • Tier 1: ToolSchema parameter validation                        │
+│   • Tier 2: Workspace path confinement + EnvironmentCheck suite    │
+│   • Tier 3: Single-use execution nonces + HMAC-SHA256 attestation  │
+└─────────────────────────────────┬──────────────────────────────────┘
+                                  │ Sealed Event
+                                  ▼
+┌────────────────────────────────────────────────────────────────────┐
+│  Layer 7: Cryptographic Hash-Chained WAL (lineage.py)              │
+│   • os.fsync append-only JSONL DAG with CRC32 + SHA-256 chaining   │
+│   • Full tamper detection & deterministic state replay             │
+└────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 🔬 Empirical Benchmark & Ablation Results
+## Core Architectural Modules
 
-Running the multi-trial comparative & ablation benchmark (`benchmarks/run_experiment.py --trials 25 --stages 15`, saving raw traces to `benchmarks/results/experiment_results.json`):
+| Module | Responsibility | Key Capabilities |
+|:---|:---|:---|
+| [runtime.py](src/state_aware_runtime/runtime.py) | Master Orchestrator | Ties all 7 layers together; manages sessions, metrics, checkpoints, and firewall verification |
+| [state_store.py](src/state_aware_runtime/state_store.py) | MAGE State Plane | `StateTree` (`grow`, `compress`, `maintain`, `revise`, `get_context_view`), `StateStore`, and ACID `SQLiteStateStore` |
+| [mea_loop.py](src/state_aware_runtime/mea_loop.py) | Manage-Execute-Audit | Strict role separation, bounded `O(1)` milestone window, blocked-action feedback, and strict predicate `Auditor` |
+| [contracts.py](src/state_aware_runtime/contracts.py) | Behavioral Contracts | `PreActionGate`, `ActionMonitor`, `PostActionAudit`, and sliding-window drift $D^*$ tracking |
+| [memory_governor.py](src/state_aware_runtime/memory_governor.py) | Memory Governance | Regex anti-poisoning, token+3-gram cosine similarity, canonical contradiction quarantine, and tiered decay |
+| [recovery.py](src/state_aware_runtime/recovery.py) | Recovery & Snapshots | `CheckpointManager` with physical workspace file restore, `RollbackEngine`, and `SelfConsistencyMonitor` |
+| [firewall.py](src/state_aware_runtime/firewall.py) | 3-Tier Firewall | `ToolSchema` checks, path confinement, observable `EnvironmentCheck` predicates, and HMAC-SHA256 attestation |
+| [lineage.py](src/state_aware_runtime/lineage.py) | Cryptographic WAL | CRC32 + SHA-256 hash-chained JSONL log, `verify_integrity()`, causal DAG export, and `replay()` |
+| [llm_adapter.py](src/state_aware_runtime/llm_adapter.py) | LLM Provider Layer | `OpenAIAdapter`, `AnthropicAdapter`, and offline deterministic `MockLLMAdapter` with token tracking |
+| [client.py](src/state_aware_runtime/client.py) | Async Python SDK | `SADRClient` and `RemoteSession` for connecting external agents or swarms |
+| [server/](src/state_aware_runtime/server/app.py) | FastAPI + WebSockets | Multi-tenant REST API, Prometheus `/metrics`, live WebSocket event multiplexer, and React static serving |
+| [frontend/](frontend/src/App.jsx) | React + Tailwind UI | Interactive Governance Console with live stream, $D^*$ drift meter, `O(1)` context view, WAL replay, and memory inspector |
 
-| Architecture / Ablation | Task Completion | Fault Recovery | Mean Total Tokens | Final Context | Hard Violations | Fab. Leakage | Physical RTO |
+---
+
+## Empirical Benchmark & Ablation Results
+
+Evaluated using the reproducible filesystem-backed benchmark harness (`benchmarks/run_experiment.py --trials 25 --stages 15`, output archived in [benchmarks/results/experiment_results.json](benchmarks/results/experiment_results.json)) under stochastic context-rot drift, prompt-injection memory poisoning, transient corrupting writes, and premature completion claims:
+
+| Configuration | Task Completion | Fault Recovery | Mean Total Tokens | Final Context | Hard Violations | Fab. Leakage | Physical RTO |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **Linear ReAct (Baseline)** | 0.0% | 0.0% | 62,504 | 3,331 tok | 8.40 | 100.0% | N/A |
 | **Sliding-Window ReAct ($k=6$)** | 0.0% | 0.0% | 29,064 | 890 tok | 7.88 | 100.0% | N/A |
@@ -100,146 +111,90 @@ Running the multi-trial comparative & ablation benchmark (`benchmarks/run_experi
 | **SADR: + MemGov & Physical Rollback** | **100.0%** | **100.0%** | 24,689 | 710 tok | **0.00** | 0.0% | 21.44 ms |
 | **Full SADR (All 7 Layers + Firewall)** | **100.0%** | **100.0%** | **24,401 (-61.0%)** | **698 tok (-79.1%)** | **0.00** | **0.0%** | **20.65 ms** |
 
-- **Horizon Scaling (5 → 25 stages, up to 61 steps):** Linear ReAct grows to 168,818 cumulative tokens (5,585 final ctx), whereas Full SADR consumes 52,066 tokens (**-69.2% token reduction**, 908 final ctx).
-- **Adversarial Security Probes ($n=25$ each):** Completion fabrication blocked **100.0%** (Firewall ON) vs **0.0%** (Firewall OFF); HMAC-SHA256 attestation tampering blocked **100.0%**; memory poisoning & canonical contradictions blocked **100.0%**.
-- **WAL Integrity & Statistical Significance:** 100.0% of SADR sessions pass CRC32 + SHA-256 hash-chain verification; Wilcoxon signed-rank $p = 1.23 \times 10^{-5}$ ($p < 0.001$) for both completion and token reduction vs. Linear ReAct.
+Key measured findings:
+- **Horizon Scaling (5 to 25 stages, up to 61 steps):** Linear ReAct reaches `168,818` cumulative tokens (`5,585` final working context tokens), while Full SADR consumes `52,066` tokens (**-69.2% token reduction**, `908` final working context tokens).
+- **Adversarial Security Probes ($n=25$ each):** Completion fabrication blocked **100.0%** with Firewall enabled vs. **0.0%** disabled; HMAC-SHA256 attestation tampering blocked **100.0%**; memory poisoning & canonical contradictions blocked **100.0%**.
+- **Cryptographic WAL & Significance:** **100.0%** of SADR sessions pass CRC32 + SHA-256 hash-chain verification (`p = 1.23e-5`, two-sided Wilcoxon signed-rank test vs. Linear ReAct for both completion and token savings).
 
 ---
 
-## 🏛️ The 7 Core Architectural Layers
-
-### 1. Hierarchical State Trees (MAGE Framework)
-- Decomposes task progression into a tree of `StateNode`s.
-- Supports four core operations:
-  - **Grow:** Extends the active execution branch with subtask contracts.
-  - **Compress:** Summarizes raw action traces at subgoal boundaries into concise semantic states.
-  - **Maintain:** Runs independent validator audits over the compressed summary.
-  - **Revise:** Selectively isolates corrupted or failed branches without restarting the entire task.
-- Enables $\mathcal{O}(1)$ context views by only feeding decision-relevant state to the model.
-
-### 2. The MEA Execution Loop (Manage-Execute-Audit)
-- **Role Separation:**
-  - **Manager:** Decomposes macro-objectives into bounded `SubtaskContract`s.
-  - **Executor:** Executes actions in a **fresh, clean context** with zero accumulated token history.
-  - **Auditor:** Verifies state postconditions before committing to persistent storage.
-- Raw tool-call traces are discarded at every subtask boundary, eliminating context rot.
-
-### 3. Three-Stage Behavioral Contracts & Drift Bounding
-- Evaluates constraints across three execution phases:
-  - **Pre-Action Gate:** Parameter and precondition verification before dispatching tools (e.g., blocks `rm -rf /` or unauthorized DB writes).
-  - **Action-Time Monitor:** Continuously enforces system invariants during intermediate steps.
-  - **Post-Action Auditor:** Validates environment state diffs against postconditions.
-- Tracks sliding-window drift $D^*$ bounded mathematically ($D^* < 0.27$).
-
-### 4. Memory Lifecycle Governance (SSGM Framework)
-- **Write-Path Anti-Poisoning:** Validates all proposed memory writes against 8 injection patterns and semantic contradiction checks.
-- **Tiered Decay:**
-  - *Canonical:* Permanent verified facts (0% decay).
-  - *Procedural:* Tool patterns and reusable scripts (0.5% decay).
-  - *Semantic:* Synthesized domain concepts (2% decay).
-  - *Episodic:* Raw execution events (15% decay with selective forgetting).
-- **Quarantine:** Isolates conflicting memories until confirmed by auditor.
-
-### 5. Semantics-Aware Recovery & Self-Consistency
-- **Crab-Style State Snapshots:** Checkpoints encompass canonical tree state, memory snapshots, contract drift metrics, and file hashes.
-- **Rewind-IL Monitoring:** Tracks action-state triples to detect repetitive action loops and semantic regressions.
-- **Automated Recovery Strategies:** Deterministic escalation from `RETRY` $\rightarrow$ `BRANCH` $\rightarrow$ `ROLLBACK` $\rightarrow$ `ESCALATE`.
-
-### 6. Anti-Fabrication Firewall (Goal-Autopilot)
-- **Tier 1 (Syntactic Schema):** Validates tool names, required parameters, and parameter types (`ToolSchema`).
-- **Tier 2 (Environmental Grounding):** Enforces workspace path confinement and observable `EnvironmentCheck` assertions (file existence, regex content match, SHA-256 artifact verification, command output validation).
-- **Tier 3 (Cryptographic Attestation):** Single-use execution nonces + HMAC-SHA256 tool output signatures preventing fabricated or replayed tool returns.
-
-### 7. Cryptographic Hash-Chained WAL & Causal Lineage
-- Emits atomic `os.fsync` append-only JSONL event streams with per-event CRC32 checksums and SHA-256 hash chaining (`prev_hash` → `event_hash`).
-- Supports full tamper detection (`verify_integrity()`) and deterministic state replay (`py -m state_aware_runtime.cli replay <session_id>`).
-
----
-
-## ⚡ Quick Start
+## Quick Start
 
 ### 1. Installation
 
 ```bash
-# Clone the repository
 git clone https://github.com/nishita339/State-Aware-Durable-Runtime.git
 cd State-Aware-Durable-Runtime
 
-# Install dependencies (core + dev + server)
+# Install core runtime, test suite, and server dependencies
 pip install -e ".[dev,server]"
+
+# Optional: install LLM provider SDKs (OpenAI / Anthropic)
+pip install -e ".[llm]"
 ```
 
-### 2. Run the Interactive CLI Demo
+### 2. CLI Commands
 
 ```bash
-# Deterministic local simulation (No API key required)
-py -m state_aware_runtime.cli demo --objective "Analyze and deploy microservice"
+# Run deterministic end-to-end MEA demo (no API key required)
+python -m state_aware_runtime.cli demo --objective "Analyze and verify microservice"
 
-# Inspect saved state sessions
-py -m state_aware_runtime.cli sessions
+# List persisted state sessions
+python -m state_aware_runtime.cli sessions
 
-# Inspect state tree for a session
-py -m state_aware_runtime.cli inspect <session_id>
+# Inspect MAGE StateTree statistics for a session
+python -m state_aware_runtime.cli inspect <session_id>
 
-# View lineage audit trail
-py -m state_aware_runtime.cli lineage <session_id>
+# View lineage summary
+python -m state_aware_runtime.cli lineage <session_id>
 
-# Verify hash-chain integrity and deterministically replay WAL
-py -m state_aware_runtime.cli replay <session_id>
+# Verify CRC32 + SHA-256 hash chain and deterministically replay WAL
+python -m state_aware_runtime.cli replay <session_id>
 ```
 
-### 3. Run the Research Verification Suite
+### 3. Examples & Empirical Benchmarks
 
 ```bash
-# 1. Test safety gating and anti-fabrication firewall
-py examples/verify_governance.py
+# End-to-end governed runtime demo
+python examples/demo_run.py
 
-# 2. Run the 30-step comparative ReAct vs SADR benchmark
-py benchmarks/run_experiment.py
+# Adversarial contract, firewall, and recovery verification
+python examples/verify_governance.py
 
-# 3. Generate publication-ready 300 DPI figures
-py paper/generate_figures.py
+# Run full multi-trial comparative & ablation benchmark suite
+python benchmarks/run_experiment.py --trials 25 --stages 15
 ```
 
 ---
 
-## 🌐 Production Server & Distributed Deployment
+## React + Tailwind Governance Console & API Server
 
-SADR is built for high-throughput multi-tenant deployments handling millions of concurrent requests.
+### Launch Backend + Built React UI
 
-### 1. Launch the Live REST & WebSocket Server
+The production React + Tailwind bundle is compiled into `src/state_aware_runtime/server/static/` and served directly by FastAPI:
 
 ```bash
-uvicorn state_aware_runtime.server.app:app --host 0.0.0.0 --port 8000 --workers 4
+uvicorn state_aware_runtime.server.app:app --app-dir src --host 0.0.0.0 --port 8000
 ```
 
-- **Interactive Glassmorphic Dashboard:** Open `http://localhost:8000` in your browser.
-- **OpenAPI Swagger Documentation:** `http://localhost:8000/docs`
-- **Prometheus Real-Time Metrics:** `http://localhost:8000/metrics`
-- **Live Event Stream:** `ws://localhost:8000/v1/sessions/{session_id}/stream`
+- **Governance Console:** `http://localhost:8000`
+- **Swagger / OpenAPI Docs:** `http://localhost:8000/docs`
+- **Health Check:** `http://localhost:8000/health`
+- **Prometheus Metrics:** `http://localhost:8000/metrics`
+- **WebSocket Stream:** `ws://localhost:8000/v1/sessions/{session_id}/stream`
 
-### 2. Full Multi-Node Cluster via Docker Compose
-
-Deploys FastAPI replicas, Redis 7 (cache & session locking), PostgreSQL 16 (durable metadata), MinIO S3 (checkpoint storage), and Prometheus:
-
-```bash
-cd deploy
-docker compose up -d
-```
-
-### 3. Kubernetes Production Deployment (Auto-Scaling)
-
-The manifest in `deploy/k8s/deployment.yaml` configures a Horizontal Pod Autoscaler (HPA) scaling dynamically between **5 and 100 pods** based on CPU and memory thresholds, with rolling zero-downtime updates:
+### Frontend Development Mode (Vite Hot Reload)
 
 ```bash
-kubectl apply -f deploy/k8s/deployment.yaml
+cd frontend
+npm install
+npm run dev       # Vite dev server on http://localhost:5173 (proxies API & WS to :8000)
+npm run build     # Rebuilds static bundle into src/state_aware_runtime/server/static/
 ```
 
 ---
 
-## 💻 Python Client SDK Usage
-
-Easily connect remote agents or multi-agent swarms (LangChain, CrewAI, AutoGen) to the governed SADR cluster:
+## Python Client SDK
 
 ```python
 import asyncio
@@ -247,134 +202,126 @@ from state_aware_runtime.client import SADRClient
 
 async def main():
     async with SADRClient(base_url="http://localhost:8000") as client:
-        # 1. Create a governed multi-tenant session
         session = await client.create_session(
             objective="Migrate database schema and update backend models",
-            tenant_id="enterprise_team_alpha",
+            tenant_id="engineering_team",
             max_drift_score=0.27,
         )
-        print(f"Session started: {session.session_id}")
 
-        # 2. Fetch O(1) decision-relevant bounded context
+        # Fetch O(1) bounded working context
         context = await session.get_bounded_context(max_tokens=4096)
-        print(f"Current State: {context['canonical_state']}")
 
-        # 3. Propose action via Pre-Action Gate
+        # Pre-Action Gate evaluation
         eval_result = await session.propose_and_evaluate(
             tool_name="execute_migration",
             parameters={"migration_file": "v2_schema.sql"},
-            rationale="Applying indexed column additions",
+            rationale="Apply indexed column additions",
         )
-        
+
         if eval_result["allowed"]:
-            # Execute tool locally/remotely...
-            output = "Migration completed in 42ms."
-            
-            # 4. Commit verified diff to canonical state
-            commit_res = await session.commit_result(
+            await session.commit_result(
                 tool_name="execute_migration",
                 parameters={"migration_file": "v2_schema.sql"},
-                output=output,
+                output="Migration completed in 42ms.",
                 state_diff={"db_schema_version": "v2.0"},
                 tokens_used=180,
             )
-            print(f"State committed. Tree node: {commit_res['active_node_id']}")
 
-        # 5. Claim completion with Anti-Fabrication Firewall verification
+        # Environment-grounded completion verification
         claim = await session.claim_completion(
-            artifacts=["v2_schema.sql", "migration.log"],
+            artifacts=["v2_schema.sql"],
             evidence={"db_schema_version": "v2.0"},
         )
-        print(f"Completion Verified: {claim['allowed']} ({claim['verdict']})")
+        print("Completion Verified:", claim["allowed"], claim["verdict"])
 
 asyncio.run(main())
 ```
 
 ---
 
-## 🧪 Automated Test Suite
-
-Run the full pytest suite across all layers:
+## Docker & Kubernetes Deployment
 
 ```bash
-py -m pytest
-```
+# Multi-service stack (FastAPI + Redis + PostgreSQL + MinIO + Prometheus)
+cd deploy
+docker compose up -d
 
-71 tests covering all 7 runtime layers, hash-chained WAL tamper detection & replay, physical workspace rollback, 3-tier HMAC firewall, semantic contradiction quarantine, SQLite ACID persistence, client SDK, and FastAPI/WebSocket endpoints.
+# Kubernetes deployment with HPA (5 to 100 pods)
+kubectl apply -f deploy/k8s/deployment.yaml
+```
 
 ---
 
-## 📂 Repository Layout
+## Automated Test Suite
+
+Run the full test suite covering all 7 runtime layers, cryptographic WAL tamper detection and replay, physical workspace rollback, 3-tier firewall attestation, semantic contradiction quarantine, ACID SQLite persistence, client SDK, and FastAPI/WebSocket endpoints:
+
+```bash
+pytest tests/ -v
+```
+
+Currently **71 tests pass** (`test_runtime.py`, `test_research_features.py`, `test_server.py`, `test_client.py`).
+
+---
+
+## Repository Structure
 
 ```text
-State-Aware-Runtime/
-├── .github/workflows/
-│   └── ci.yml                     # Multi-OS & Multi-Python CI pipeline
+State-Aware-Durable-Runtime/
+├── .github/workflows/ci.yml           # Python CI + Docker build + React/Vite build
 ├── benchmarks/
-│   └── run_experiment.py          # 30-step ReAct vs. SADR empirical benchmark
+│   ├── run_experiment.py              # Multi-trial comparative & ablation benchmark suite
+│   └── results/experiment_results.json
 ├── deploy/
-│   ├── Dockerfile                 # Hardened multi-stage non-root container
-│   ├── docker-compose.yml         # Cluster: FastAPI + Redis + Postgres + MinIO + Prometheus
-│   └── k8s/
-│       └── deployment.yaml        # K8s manifest with HPA (5 to 100 pods)
+│   ├── Dockerfile                     # Multi-stage non-root container
+│   ├── docker-compose.yml             # FastAPI + Redis + Postgres + MinIO + Prometheus
+│   ├── prometheus.yml
+│   └── k8s/deployment.yaml            # Kubernetes manifest with HPA
 ├── examples/
-│   ├── demo_run.py                # End-to-end programmatic walkthrough
-│   └── verify_governance.py       # Adversarial failure injection validation
-├── paper/
-│   ├── main.tex                   # IEEE/ACM 2-column preprint manuscript
-│   ├── references.bib             # Formal BibTeX citations (2024–2026)
-│   ├── generate_figures.py        # 300 DPI vector publication figure generator
-│   ├── figure1_token_complexity.png
-│   └── figure2_drift_control.png
+│   ├── demo_run.py                    # End-to-end runtime walkthrough
+│   └── verify_governance.py           # Contract, firewall & recovery verification
+├── frontend/                          # React + Vite + Tailwind CSS Governance Console
+│   ├── src/
+│   │   ├── api/sadrApi.js
+│   │   ├── components/                # TopBar, CommandBar, Sidebar, SessionHero, InspectorTabs
+│   │   └── App.jsx
+│   ├── package.json
+│   ├── tailwind.config.js
+│   └── vite.config.js
 ├── src/state_aware_runtime/
-│   ├── __init__.py                # Package exports
-│   ├── cli.py                     # Click CLI interface & test agent
-│   ├── client.py                  # High-performance async Python SDK
-│   ├── config.py                  # Core schemas, enums, dataclasses, policies
-│   ├── contracts.py               # Pre/In/Post behavioral contracts & drift bounds
-│   ├── firewall.py                # Anti-Fabrication Firewall (Goal-Autopilot)
-│   ├── lineage.py                 # Append-only causal provenance JSONL logger
-│   ├── llm_adapter.py             # Pluggable OpenAI, Anthropic, and Mock adapters
-│   ├── mea_loop.py                # Manage-Execute-Audit execution cycle
-│   ├── memory_governor.py         # SSGM tiered memory decay & anti-poisoning
-│   ├── recovery.py                # Crab checkpointing, Rewind-IL consistency
-│   ├── runtime.py                 # Master orchestrator integrating all 7 layers
-│   ├── state_store.py             # MAGE Hierarchical State Tree engine
+│   ├── __init__.py
+│   ├── cli.py
+│   ├── client.py
+│   ├── config.py
+│   ├── contracts.py
+│   ├── firewall.py
+│   ├── lineage.py
+│   ├── llm_adapter.py
+│   ├── mea_loop.py
+│   ├── memory_governor.py
+│   ├── recovery.py
+│   ├── runtime.py
+│   ├── state_store.py
 │   └── server/
-│       ├── app.py                 # FastAPI REST API + Prometheus telemetry
-│       ├── config.py              # Server & multi-tenant configuration
-│       ├── state_manager.py       # Distributed session context manager
-│       ├── ws_manager.py          # Real-time WebSocket multiplexer
-│       └── static/
-│           └── index.html         # Interactive glassmorphic monitoring dashboard
+│       ├── app.py
+│       ├── config.py
+│       ├── schemas.py
+│       ├── state_manager.py
+│       ├── ws_manager.py
+│       └── static/                    # Production React + Tailwind build output
 ├── tests/
-│   ├── test_client.py             # SDK & Web dashboard integration tests
-│   ├── test_runtime.py            # Comprehensive 56-test core runtime suite
-│   └── test_server.py             # REST & WebSocket endpoint unit tests
-├── .gitignore
-├── pyproject.toml                 # Packaging, dependencies, and pytest config
+│   ├── test_client.py
+│   ├── test_research_features.py
+│   ├── test_runtime.py
+│   └── test_server.py
+├── pyproject.toml
+├── LICENSE
 └── README.md
 ```
 
 ---
 
-## 📖 Citation
+## License
 
-If you use SADR in your academic research, please cite:
-
-```bibtex
-@article{singh2026sadr,
-  author    = {Singh, Nishita},
-  title     = {State-Aware Durable Runtime: A Unified Architecture for Reliable Long-Horizon AI Agents},
-  journal   = {arXiv preprint},
-  year      = {2026},
-  url       = {https://github.com/nishita339/State-Aware-Durable-Runtime}
-}
-```
-
----
-
-## 📜 License
-
-This project is open-source software licensed under the **MIT License**.  
-Copyright © 2026 Nishita Singh.
+Released under the **MIT License**. See [LICENSE](LICENSE) for details.
+Copyright (c) 2026 Nishita Singh.
