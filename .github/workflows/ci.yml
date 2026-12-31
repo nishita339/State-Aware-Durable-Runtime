@@ -30,7 +30,7 @@ jobs:
           pip install -e ".[dev,server]"
           pip install matplotlib
 
-      - name: Run Test Suite (71 assertions)
+      - name: Run Test Suite (74 assertions)
         run: |
           pytest tests/ -v
 

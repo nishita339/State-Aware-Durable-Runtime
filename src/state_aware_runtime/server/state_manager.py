@@ -28,6 +28,7 @@ from state_aware_runtime.config import (
     RuntimeConfig,
     SessionId,
     SubtaskContract,
+    generate_id,
 )
 from state_aware_runtime.contracts import BehavioralContract, ContractClause, ContractEngine
 from state_aware_runtime.firewall import AntiFabricationFirewall, CompletionClaim, EnvironmentCheck
@@ -232,6 +233,133 @@ class DistributedStateManager:
         async with self._lock:
             active = list(self._active_sessions.keys())
         return sorted(list(set(durable + active)))
+
+    async def get_state_tree(self, session_id: str) -> dict[str, Any]:
+        """Return full MAGE StateTree node structure and stats."""
+        ctx = await self.get_session(session_id)
+        if not ctx:
+            raise KeyError(f"Session {session_id} not found")
+        async with ctx.lock:
+            nodes = [
+                {
+                    "node_id": str(n.node_id),
+                    "parent_id": str(n.parent_id) if n.parent_id else None,
+                    "children": [str(c) for c in n.children],
+                    "phase": n.phase.name,
+                    "depth": n.depth,
+                    "objective": n.subtask.objective,
+                    "summary": n.summary,
+                    "is_active_path": n.is_active_path,
+                    "trace_length": n.trace_length,
+                    "state_keys": sorted(n.state_data.keys()),
+                }
+                for n in ctx.state_tree.nodes.values()
+            ]
+            return {
+                "session_id": session_id,
+                "active_node_id": str(ctx.state_tree.active_node_id),
+                "stats": ctx.state_tree.get_stats(),
+                "nodes": sorted(nodes, key=lambda x: x["depth"]),
+            }
+
+    async def run_governed_cycle(self, session_id: str) -> dict[str, Any]:
+        """Execute a complete 3-stage governed MEA cycle (Grow/Execute/Compress/Verify) on the session."""
+        ctx = await self.get_session(session_id)
+        if not ctx:
+            raise KeyError(f"Session {session_id} not found")
+
+        stages = [
+            ("Analyze specifications and initialize workspace", "analyze_spec", {"requirements_analyzed": True}),
+            ("Implement governed module with invariant checks", "implement_module", {"implementation_complete": True}),
+            ("Execute verification suite and record artifact hashes", "verify_artifacts", {"tests_passing": True, "verified_output": True}),
+        ]
+
+        async with ctx.lock:
+            for idx, (desc, tool_name, diff) in enumerate(stages, start=1):
+                subtask = SubtaskContract(
+                    objective=f"Stage {idx}: {desc}",
+                    postconditions=[f"{k} = true" for k in diff],
+                    max_actions=4,
+                )
+                node = ctx.state_tree.grow(subtask)
+                await ctx.emit_event(
+                    event_type="subtask_started",
+                    actor="manager",
+                    payload={"node_id": str(node.node_id), "objective": subtask.objective},
+                )
+
+                proposal = ActionProposal(
+                    action_id=generate_id("act"),
+                    action_type="tool_call",
+                    tool_name=tool_name,
+                    parameters={"stage": idx, "objective": ctx.objective[:60]},
+                    rationale=f"Executing governed MEA stage {idx}",
+                    subtask_id=subtask.subtask_id,
+                )
+                verdict, reasons = ctx.contract_engine.evaluate_proposal(proposal, node.state_data)
+                if verdict != ActionVerdict.APPROVE:
+                    node.mark_failed("; ".join(reasons))
+                    await ctx.emit_event("action_blocked", "governor", {"reasons": reasons}, severity="warning")
+                    break
+
+                res = ActionResult(
+                    action_id=proposal.action_id,
+                    success=True,
+                    output=f"Stage {idx} ({tool_name}) verified cleanly.",
+                    state_diff=diff,
+                    tokens_used=110,
+                )
+                node.add_action(proposal.to_dict(), res.to_dict())
+                node.state_data.update(diff)
+                ctx.total_actions += 1
+                ctx.total_tokens += res.tokens_used
+
+                mem = MemoryEntry(
+                    tier=MemoryTier.SEMANTIC,
+                    content=f"Stage {idx} verified: {desc}",
+                    source_action_id=proposal.action_id,
+                    source_node_id=str(node.node_id),
+                )
+                ctx.memory_governor.write(mem)
+                ctx.memory_governor.tick()
+
+                node.mark_verified()
+                ctx.state_tree.compress(node.node_id)
+                ctx.state_tree.maintain(node.node_id)
+
+                await ctx.emit_event(
+                    event_type="subtask_completed",
+                    actor="auditor",
+                    payload={"node_id": str(node.node_id), "stage": idx, "state_diff": diff},
+                )
+
+            # Final Firewall Check
+            claim = CompletionClaim(
+                subtask_id="final",
+                claimed_artifacts=["output.txt"],
+                claimed_evidence=ctx.state_tree.get_active_node().state_data,
+                agent_confidence=1.0,
+            )
+            verification = ctx.firewall.verify_claim(claim, ctx.state_tree.get_active_node().state_data)
+            allowed = ctx.firewall.is_completion_allowed(verification)
+            if allowed:
+                ctx.completion_verified = True
+                ctx.status = "completed"
+            self.state_store.save(ctx.state_tree, session_id)
+            await ctx.emit_event(
+                event_type="completion_verified" if allowed else "completion_rejected",
+                actor="firewall",
+                payload={"verdict": verification.verdict.name, "allowed": allowed, "passed": verification.passed_count},
+            )
+
+            return {
+                "session_id": session_id,
+                "status": ctx.status,
+                "completion_verified": ctx.completion_verified,
+                "total_actions": ctx.total_actions,
+                "total_tokens": ctx.total_tokens,
+                "tree_stats": ctx.state_tree.get_stats(),
+            }
 
     async def evaluate_action(
         self, session_id: str, proposal: ActionProposal

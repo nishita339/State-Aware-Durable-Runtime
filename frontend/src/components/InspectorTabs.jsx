@@ -1,12 +1,27 @@
 import React, { useState } from "react";
-import { RefreshCw, ShieldCheck, AlertTriangle } from "lucide-react";
+import { RefreshCw, ShieldCheck, AlertTriangle, Download, GitBranch } from "lucide-react";
 
 const TABS = [
   { id: "stream", label: "Lineage Stream" },
+  { id: "tree", label: "MAGE StateTree" },
   { id: "context", label: "O(1) Context & State" },
   { id: "wal", label: "WAL Replay & Hashes" },
   { id: "memory", label: "Memory Governor" },
 ];
+
+function phaseBadge(phase = "") {
+  const p = phase.toUpperCase();
+  if (p === "COMPRESSED" || p === "VERIFIED") {
+    return "border-emerald-500/35 bg-emerald-500/15 text-emerald-300";
+  }
+  if (p === "FAILED" || p === "ROLLED_BACK") {
+    return "border-rose-500/35 bg-rose-500/15 text-rose-300";
+  }
+  if (p === "ACTIVE") {
+    return "border-blue-500/35 bg-blue-500/15 text-blue-300";
+  }
+  return "border-slate-700 bg-slate-800 text-slate-300";
+}
 
 function badgeStyle(eventType = "") {
   const t = eventType.toLowerCase();
@@ -26,12 +41,15 @@ export default function InspectorTabs({
   activeTab,
   onTabChange,
   events,
+  treeData,
   contextData,
   walData,
   memoryData,
+  onRefreshTree,
   onRefreshContext,
   onRefreshWal,
   onRefreshMemory,
+  onExportAudit,
 }) {
   const [eventFilter, setEventFilter] = useState("");
 
@@ -73,8 +91,16 @@ export default function InspectorTabs({
             value={eventFilter}
             onChange={(e) => setEventFilter(e.target.value)}
             placeholder="Filter events..."
-            className="w-44 rounded-lg border border-slate-800 bg-[#070b14] px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-blue-500"
+            className="w-40 rounded-lg border border-slate-800 bg-[#070b14] px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-blue-500"
           />
+          <button
+            type="button"
+            onClick={onExportAudit}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
+          >
+            <Download className="h-3 w-3" />
+            <span>Export Audit</span>
+          </button>
           <span className="font-mono text-[11px] text-slate-500">
             {events.length} events
           </span>
@@ -116,7 +142,81 @@ export default function InspectorTabs({
         </div>
       )}
 
-      {/* Tab 2: O(1) Context & State */}
+      {/* Tab 2: MAGE StateTree */}
+      {activeTab === "tree" && (
+        <div>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[11px] text-slate-400">
+              Hierarchical StateTree Nodes (total: {treeData?.stats?.total_nodes ?? 0}, active depth: {treeData?.stats?.active_depth ?? 0})
+            </span>
+            <button
+              type="button"
+              onClick={onRefreshTree}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:border-slate-700 hover:text-white"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>Refresh Tree</span>
+            </button>
+          </div>
+          <div className="max-h-[390px] space-y-2.5 overflow-y-auto rounded-xl border border-slate-800/80 bg-[#070b14] p-3">
+            {!treeData?.nodes?.length ? (
+              <div className="py-12 text-center text-xs text-slate-500">
+                Select a session or run an MEA cycle to inspect MAGE StateTree nodes.
+              </div>
+            ) : (
+              treeData.nodes.map((node) => {
+                const isActive = node.node_id === treeData.active_node_id;
+                return (
+                  <div
+                    key={node.node_id}
+                    style={{ marginLeft: `${Math.min(node.depth * 18, 90)}px` }}
+                    className={`rounded-xl border p-3 transition ${
+                      isActive
+                        ? "border-blue-500/50 bg-blue-950/20"
+                        : "border-slate-800 bg-[#0d1322]/90"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-mono text-xs">
+                        <GitBranch className="h-3.5 w-3.5 text-indigo-400" />
+                        <span className="font-bold text-slate-100">{node.node_id}</span>
+                        <span className="text-slate-500">depth {node.depth}</span>
+                      </div>
+                      <span
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${phaseBadge(
+                          node.phase
+                        )}`}
+                      >
+                        {node.phase}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-xs font-medium text-slate-200">
+                      {node.objective}
+                    </div>
+                    {node.summary && (
+                      <div className="mt-1 font-mono text-[11px] text-emerald-300/90">
+                        {node.summary}
+                      </div>
+                    )}
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {(node.state_keys || []).map((k) => (
+                        <span
+                          key={k}
+                          className="rounded border border-slate-800 bg-[#070b14] px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
+                        >
+                          {k}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: O(1) Context & State */}
       {activeTab === "context" && (
         <div>
           <div className="mb-2.5 flex items-center justify-between">

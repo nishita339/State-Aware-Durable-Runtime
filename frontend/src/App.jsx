@@ -16,6 +16,7 @@ export default function App() {
   const [wsConnected, setWsConnected] = useState(false);
 
   const [activeTab, setActiveTab] = useState("stream");
+  const [treeData, setTreeData] = useState(null);
   const [contextData, setContextData] = useState(null);
   const [walData, setWalData] = useState(null);
   const [memoryData, setMemoryData] = useState(null);
@@ -51,6 +52,15 @@ export default function App() {
     }
   }, []);
 
+  const loadTree = useCallback(async (sid = currentSessionId) => {
+    if (!sid) return;
+    try {
+      setTreeData(await sadrApi.getStateTree(sid));
+    } catch {
+      pushToast("Failed to load MAGE StateTree.", "danger");
+    }
+  }, [currentSessionId, pushToast]);
+
   const loadContext = useCallback(async (sid = currentSessionId) => {
     if (!sid) return;
     try {
@@ -81,6 +91,7 @@ export default function App() {
   const selectSession = useCallback(
     async (sid) => {
       setCurrentSessionId(sid);
+      setTreeData(null);
       setContextData(null);
       setWalData(null);
       setMemoryData(null);
@@ -149,6 +160,7 @@ export default function App() {
   const handleTabChange = (tabId) => {
     setActiveTab(tabId);
     if (!currentSessionId) return;
+    if (tabId === "tree") loadTree(currentSessionId);
     if (tabId === "context") loadContext(currentSessionId);
     if (tabId === "wal") loadWal(currentSessionId);
     if (tabId === "memory") loadMemory(currentSessionId);
@@ -176,6 +188,49 @@ export default function App() {
       loadHealth();
     } catch (e) {
       pushToast(`Session creation failed: ${e.message}`, "danger");
+    }
+  };
+
+  const handleRunMeaCycle = async () => {
+    if (!requireSession()) return;
+    try {
+      const res = await sadrApi.runDemoCycle(currentSessionId);
+      pushToast(
+        `MEA Cycle complete: ${res.status} (${res.total_actions} actions, verified=${res.completion_verified})`,
+        res.completion_verified ? "success" : "warn"
+      );
+      refreshActiveMeta(currentSessionId);
+      loadTree(currentSessionId);
+    } catch (e) {
+      pushToast(`MEA Cycle failed: ${e.message}`, "danger");
+    }
+  };
+
+  const handleExportAudit = async () => {
+    if (!requireSession()) return;
+    try {
+      const [replay, graph] = await Promise.all([
+        sadrApi.getWalReplay(currentSessionId),
+        sadrApi.getLineageGraph(currentSessionId),
+      ]);
+      const bundle = {
+        exported_at: new Date().toISOString(),
+        session: sessionMeta,
+        wal_replay: replay,
+        causal_graph: graph,
+      };
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sadr_audit_${currentSessionId}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast(`Exported audit bundle for ${currentSessionId}.`, "success");
+    } catch (e) {
+      pushToast(`Audit export failed: ${e.message}`, "danger");
     }
   };
 
@@ -308,6 +363,7 @@ export default function App() {
 
       <CommandBar
         onLaunchSession={handleLaunchSession}
+        onRunMeaCycle={handleRunMeaCycle}
         onSafeAction={handleSafeAction}
         onBlockedAction={handleBlockedAction}
         onFalseClaim={handleFalseClaim}
@@ -332,12 +388,15 @@ export default function App() {
             activeTab={activeTab}
             onTabChange={handleTabChange}
             events={events}
+            treeData={treeData}
             contextData={contextData}
             walData={walData}
             memoryData={memoryData}
+            onRefreshTree={() => loadTree(currentSessionId)}
             onRefreshContext={() => loadContext(currentSessionId)}
             onRefreshWal={() => loadWal(currentSessionId)}
             onRefreshMemory={() => loadMemory(currentSessionId)}
+            onExportAudit={handleExportAudit}
           />
         </section>
       </main>

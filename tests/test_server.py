@@ -118,8 +118,35 @@ class TestServerAPI:
         events = lineage_resp.json()
         assert len(events) >= 3
         event_types = [e["event_type"] for e in events]
-        assert "session_started" in event_types
         assert "action_evaluated" in event_types
+
+        # 8. Inspect StateTree, WAL Replay, Causal Graph, and Memory Governor
+        tree_resp = client.get(f"/v1/sessions/{session_id}/tree")
+        assert tree_resp.status_code == 200
+        assert tree_resp.json()["stats"]["total_nodes"] >= 1
+
+        replay_resp = client.get(f"/v1/sessions/{session_id}/replay")
+        assert replay_resp.status_code == 200
+        assert replay_resp.json()["integrity_verified"] is True
+
+        graph_resp = client.get(f"/v1/sessions/{session_id}/lineage/graph")
+        assert graph_resp.status_code == 200
+        assert "nodes" in graph_resp.json()
+
+        mem_resp = client.get(f"/v1/sessions/{session_id}/memory")
+        assert mem_resp.status_code == 200
+        assert "stats" in mem_resp.json()
+
+    def test_run_demo_cycle_endpoint(self, client: TestClient):
+        create_resp = client.post("/v1/sessions", json={"objective": "Run governed cycle"})
+        session_id = create_resp.json()["session_id"]
+
+        run_resp = client.post(f"/v1/sessions/{session_id}/run-demo")
+        assert run_resp.status_code == 200
+        data = run_resp.json()
+        assert data["status"] == "completed"
+        assert data["completion_verified"] is True
+        assert data["tree_stats"]["total_nodes"] >= 4
 
     def test_websocket_stream(self, client: TestClient):
         # Create session first

@@ -68,23 +68,23 @@ class MockLLMAdapter:
         return [
             SubtaskContract(
                 objective=f"Analyze and initialize: {objective[:50]}",
-                preconditions=["environment_ready = true"],
-                postconditions=["analysis_done = true"],
-                verification_criteria=["Analysis specification recorded"],
+                preconditions=["workspace_exists = true"],
+                postconditions=["file:plan.md"],
+                verification_criteria=["file:plan.md"],
                 max_actions=5,
             ),
             SubtaskContract(
                 objective=f"Execute core implementation for: {objective[:50]}",
-                preconditions=["analysis_done = true"],
-                postconditions=["implementation_done = true"],
-                verification_criteria=["Target artifacts generated"],
+                preconditions=["file:plan.md"],
+                postconditions=["file:artifact.txt"],
+                verification_criteria=["file:artifact.txt"],
                 max_actions=8,
             ),
             SubtaskContract(
                 objective=f"Validate and benchmark: {objective[:50]}",
-                preconditions=["implementation_done = true"],
-                postconditions=["tests_verified = true"],
-                verification_criteria=["Verification checks passing"],
+                preconditions=["file:artifact.txt"],
+                postconditions=["last_exit_code = 0"],
+                verification_criteria=["file:artifact.txt"],
                 max_actions=5,
             ),
         ]
@@ -95,11 +95,28 @@ class MockLLMAdapter:
         self._step_counter += 1
         prompt_tokens = _estimate_tokens(subtask.objective + json.dumps(context, default=str))
         self.last_tokens_used = prompt_tokens + 48
+        obj = subtask.objective
+        if obj.startswith("Analyze"):
+            return ActionProposal(
+                action_type="tool_call",
+                tool_name="write_file",
+                parameters={"path": "plan.md", "content": f"# Plan\nObjective: {obj}\n"},
+                rationale=f"Write structured plan (step {self._step_counter})",
+                estimated_cost=float(self.last_tokens_used),
+            )
+        if obj.startswith("Execute"):
+            return ActionProposal(
+                action_type="tool_call",
+                tool_name="write_file",
+                parameters={"path": "artifact.txt", "content": f"Verified output for: {obj}\n"},
+                rationale=f"Generate target artifact (step {self._step_counter})",
+                estimated_cost=float(self.last_tokens_used),
+            )
         return ActionProposal(
             action_type="tool_call",
-            tool_name="execution_tool",
-            parameters={"step": self._step_counter, "target": subtask.objective[:40]},
-            rationale=f"Executing step {self._step_counter} within bounded O(1) context",
+            tool_name="list_dir",
+            parameters={"path": "."},
+            rationale=f"Verify workspace artifacts (step {self._step_counter})",
             estimated_cost=float(self.last_tokens_used),
         )
 

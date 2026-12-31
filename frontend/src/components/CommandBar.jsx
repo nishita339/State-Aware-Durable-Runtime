@@ -6,10 +6,12 @@ import {
   Lock,
   CheckCircle2,
   SlidersHorizontal,
+  Workflow,
 } from "lucide-react";
 
 export default function CommandBar({
   onLaunchSession,
+  onRunMeaCycle,
   onSafeAction,
   onBlockedAction,
   onFalseClaim,
@@ -66,6 +68,15 @@ export default function CommandBar({
         </form>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onRunMeaCycle}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
+          >
+            <Workflow className="h-3.5 w-3.5" />
+            <span>Run MEA Cycle</span>
+          </button>
+
           <button
             type="button"
             onClick={onSafeAction}

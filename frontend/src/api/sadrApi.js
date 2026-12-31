@@ -14,8 +14,17 @@ export const sadrApi = {
   getContext: (id) => requestJson(`/v1/sessions/${encodeURIComponent(id)}/context`),
   getLineage: (id, limit = 100) =>
     requestJson(`/v1/sessions/${encodeURIComponent(id)}/lineage?limit=${limit}`),
+  getLineageGraph: (id) =>
+    requestJson(`/v1/sessions/${encodeURIComponent(id)}/lineage/graph`),
+  getStateTree: (id) =>
+    requestJson(`/v1/sessions/${encodeURIComponent(id)}/tree`),
   getWalReplay: (id) => requestJson(`/v1/sessions/${encodeURIComponent(id)}/replay`),
   getMemory: (id) => requestJson(`/v1/sessions/${encodeURIComponent(id)}/memory`),
+
+  runDemoCycle: (id) =>
+    requestJson(`/v1/sessions/${encodeURIComponent(id)}/run-demo`, {
+      method: "POST",
+    }),
 
   createSession: ({ objective, tenant_id = "ui_tenant", max_drift_score = 0.27 }) =>
     requestJson("/v1/sessions", {

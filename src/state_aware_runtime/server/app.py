@@ -339,6 +339,33 @@ async def get_session_memory(session_id: str) -> dict[str, Any]:
     }
 
 
+@app.get("/v1/sessions/{session_id}/tree", tags=["State Tree"])
+async def get_session_tree(session_id: str) -> dict[str, Any]:
+    """Return MAGE Hierarchical StateTree nodes and phase statistics."""
+    try:
+        return await state_manager.get_state_tree(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+
+@app.get("/v1/sessions/{session_id}/lineage/graph", tags=["Lineage"])
+async def get_lineage_graph(session_id: str) -> dict[str, Any]:
+    """Export causal lineage DAG (nodes and edges) for the session."""
+    ctx = await state_manager.get_session(session_id)
+    if not ctx:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    return ctx.lineage.export_graph()
+
+
+@app.post("/v1/sessions/{session_id}/run-demo", tags=["Governance"])
+async def run_governed_demo_cycle(session_id: str) -> dict[str, Any]:
+    """Execute a governed 3-stage MEA cycle on the session with live WebSocket telemetry."""
+    try:
+        return await state_manager.run_governed_cycle(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+
 # ============================================================================
 # Real-Time WebSocket Streaming Endpoint
 # ============================================================================

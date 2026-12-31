@@ -247,6 +247,58 @@ if click:
         click.echo(json.dumps(metrics.to_dict(), indent=2))
 
     @cli.command()
+    @click.option("--objective", "-o", required=True, help="Task objective to execute")
+    @click.option("--provider", "-p", default="mock", help="LLM provider: mock | openai | anthropic")
+    @click.option("--model", "-m", default=None, help="Optional model name override")
+    @click.option("--workspace", "-w", default="./workspace", help="Sandboxed workspace directory")
+    @click.option("--state-dir", "-s", default="./state", help="State persistence directory")
+    @click.option("--log-dir", "-l", default="./logs", help="Lineage WAL log directory")
+    @click.option("--read-only", is_flag=True, default=False, help="Enforce read-only audit policy")
+    @click.option("--log-level", default="INFO", help="Logging level")
+    def run(
+        objective: str,
+        provider: str,
+        model: Optional[str],
+        workspace: str,
+        state_dir: str,
+        log_dir: str,
+        read_only: bool,
+        log_level: str,
+    ) -> None:
+        """Run a governed agent inside LocalSandboxExecutor with preset safety contracts."""
+        from state_aware_runtime.llm_adapter import create_llm_agent
+        from state_aware_runtime.presets import ContractPresets, FirewallPresets
+        from state_aware_runtime.sandbox import LocalSandboxExecutor
+
+        setup_logging(log_level)
+        config = RuntimeConfig(
+            workspace_dir=Path(workspace),
+            state_dir=Path(state_dir),
+            log_dir=Path(log_dir),
+        )
+        runtime = StatefulRuntime(config)
+        runtime.register_contract(ContractPresets.strict_filesystem_safety())
+        if read_only:
+            runtime.register_contract(ContractPresets.read_only_audit_policy())
+
+        for schema in FirewallPresets.local_sandbox_schemas():
+            runtime.firewall.register_tool_schema(schema)
+        for chk in FirewallPresets.workspace_integrity_checks(min_files=0):
+            runtime.firewall.register_check(chk)
+
+        agent = create_llm_agent(provider=provider, model=model)
+        executor = LocalSandboxExecutor(config.workspace_dir, firewall=runtime.firewall)
+        result = runtime.run(agent, executor, objective)
+
+        click.echo(json.dumps({
+            "success": result.success,
+            "completion_verified": result.completion_verified,
+            "total_actions": result.total_actions,
+            "total_tokens": result.total_tokens,
+            "metrics": runtime.get_metrics().to_dict(),
+        }, indent=2))
+
+    @cli.command()
     @click.option("--state-dir", "-s", default="./state", help="State persistence directory")
     def sessions(state_dir: str) -> None:
         """List all saved sessions."""

@@ -222,3 +222,80 @@ class TestSQLiteAndLoopFixes:
                 state={"step": i},
             )
         assert mon.detect_loops(window=5) is False
+
+
+class TestSandboxAndPresets:
+    def test_local_sandbox_confinement_and_attestation(self, tmp_dir):
+        from state_aware_runtime.presets import ContractPresets, FirewallPresets
+        from state_aware_runtime.sandbox import LocalSandboxExecutor
+
+        ws = tmp_dir / "sandbox_ws"
+        fw = AntiFabricationFirewall(FirewallPolicy(min_verification_checks=2), ws)
+        for s in FirewallPresets.local_sandbox_schemas():
+            fw.register_tool_schema(s)
+        for c in FirewallPresets.workspace_integrity_checks(min_files=1):
+            fw.register_check(c)
+
+        sb = LocalSandboxExecutor(ws, firewall=fw)
+
+        # Write confined file + verify Tier-3 HMAC attestation
+        act = ActionProposal(tool_name="write_file", parameters={"path": "notes/out.txt", "content": "hello sadr"})
+        ok_schema, errs = fw.validate_tool_call(act)
+        assert ok_schema is True and errs == []
+
+        res = sb.execute(act)
+        assert res.success is True
+        assert sb.last_attestation is not None
+        assert fw.verify_attestation(
+            act.action_id,
+            sb.last_attestation["nonce"],
+            res.output,
+            res.state_diff,
+            sb.last_attestation["signature"],
+        ) is True
+
+        # Path traversal attempt must fail both firewall and sandbox
+        esc = ActionProposal(tool_name="write_file", parameters={"path": "../../escape.txt", "content": "bad"})
+        ok_esc, _ = fw.validate_tool_call(esc)
+        assert ok_esc is False
+        assert sb.execute(esc).success is False
+
+        # ContractPresets block destructive shell & allow safe actions
+        engine = ContractEngine(ContractPolicy())
+        engine.register_contract(ContractPresets.strict_filesystem_safety())
+        bad_shell = ActionProposal(tool_name="run_command", parameters={"command": "rm -rf /"})
+        verdict, _ = engine.evaluate_proposal(bad_shell, sb.get_environment_state())
+        assert verdict == ActionVerdict.BLOCK
+
+    def test_runtime_end_to_end_with_mock_and_sandbox(self, tmp_dir):
+        from state_aware_runtime import (
+            ContractPresets,
+            FirewallPresets,
+            LocalSandboxExecutor,
+            RuntimeConfig,
+            StatefulRuntime,
+        )
+        from state_aware_runtime.llm_adapter import create_llm_agent
+
+        cfg = RuntimeConfig(
+            workspace_dir=tmp_dir / "ws",
+            state_dir=tmp_dir / "st",
+            log_dir=tmp_dir / "lg",
+        )
+        runtime = StatefulRuntime(cfg)
+        runtime.register_contract(ContractPresets.strict_filesystem_safety())
+        for s in FirewallPresets.local_sandbox_schemas():
+            runtime.firewall.register_tool_schema(s)
+        for c in FirewallPresets.workspace_integrity_checks(min_files=1):
+            runtime.firewall.register_check(c)
+
+        agent = create_llm_agent("mock")
+        executor = LocalSandboxExecutor(cfg.workspace_dir, firewall=runtime.firewall)
+        res = runtime.run(agent, executor, "End-to-end sandbox workflow")
+
+        assert res.success is True
+        assert res.completion_verified is True
+        assert (cfg.workspace_dir / "plan.md").exists()
+        assert (cfg.workspace_dir / "artifact.txt").exists()
+        ok_wal, _ = runtime.lineage.verify_integrity()
+        assert ok_wal is True

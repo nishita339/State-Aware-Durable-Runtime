@@ -2,7 +2,7 @@
 
 **A Governed, State-Externalized Execution Runtime for Long-Horizon AI Agents with $\mathcal{O}(1)$ Working Context Projection, Formal Behavioral Contracts, Physical Workspace Rollback, and Cryptographic Auditability.**
 
-[![Tests](https://img.shields.io/badge/tests-71%20passed-brightgreen?style=flat-square&logo=pytest)](https://github.com/nishita339/State-Aware-Durable-Runtime)
+[![Tests](https://img.shields.io/badge/tests-74%20passed-brightgreen?style=flat-square&logo=pytest)](https://github.com/nishita339/State-Aware-Durable-Runtime)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.14-blue?style=flat-square&logo=python)](https://github.com/nishita339/State-Aware-Durable-Runtime)
 [![FastAPI](https://img.shields.io/badge/server-FastAPI%20%2B%20WebSockets-009688?style=flat-square&logo=fastapi)](https://github.com/nishita339/State-Aware-Durable-Runtime)
 [![Frontend](https://img.shields.io/badge/dashboard-React%20%2B%20Tailwind%20CSS-38bdf8?style=flat-square&logo=react)](https://github.com/nishita339/State-Aware-Durable-Runtime)
@@ -92,6 +92,8 @@ Autonomous LLM agents frequently fail over extended multi-step trajectories beca
 | [firewall.py](src/state_aware_runtime/firewall.py) | 3-Tier Firewall | `ToolSchema` checks, path confinement, observable `EnvironmentCheck` predicates, and HMAC-SHA256 attestation |
 | [lineage.py](src/state_aware_runtime/lineage.py) | Cryptographic WAL | CRC32 + SHA-256 hash-chained JSONL log, `verify_integrity()`, causal DAG export, and `replay()` |
 | [llm_adapter.py](src/state_aware_runtime/llm_adapter.py) | LLM Provider Layer | `OpenAIAdapter`, `AnthropicAdapter`, and offline deterministic `MockLLMAdapter` with token tracking |
+| [sandbox.py](src/state_aware_runtime/sandbox.py) | Sandboxed Executor | `LocalSandboxExecutor` with path confinement, dangerous-shell blocking, timeouts, and HMAC attestation |
+| [presets.py](src/state_aware_runtime/presets.py) | Policy Presets | `ContractPresets` and `FirewallPresets` for instant safety contracts and schema validation |
 | [client.py](src/state_aware_runtime/client.py) | Async Python SDK | `SADRClient` and `RemoteSession` for connecting external agents or swarms |
 | [server/](src/state_aware_runtime/server/app.py) | FastAPI + WebSockets | Multi-tenant REST API, Prometheus `/metrics`, live WebSocket event multiplexer, and React static serving |
 | [frontend/](frontend/src/App.jsx) | React + Tailwind UI | Interactive Governance Console with live stream, $D^*$ drift meter, `O(1)` context view, WAL replay, and memory inspector |
@@ -138,6 +140,9 @@ pip install -e ".[llm]"
 ```bash
 # Run deterministic end-to-end MEA demo (no API key required)
 python -m state_aware_runtime.cli demo --objective "Analyze and verify microservice"
+
+# Run governed agent inside LocalSandboxExecutor with preset safety contracts
+python -m state_aware_runtime.cli run --objective "Create and verify workspace summary" --provider mock
 
 # List persisted state sessions
 python -m state_aware_runtime.cli sessions
@@ -260,7 +265,7 @@ Run the full test suite covering all 7 runtime layers, cryptographic WAL tamper 
 pytest tests/ -v
 ```
 
-Currently **71 tests pass** (`test_runtime.py`, `test_research_features.py`, `test_server.py`, `test_client.py`).
+Currently **74 tests pass** (`test_runtime.py`, `test_research_features.py`, `test_server.py`, `test_client.py`).
 
 ---
 
@@ -299,8 +304,10 @@ State-Aware-Durable-Runtime/
 │   ├── llm_adapter.py
 │   ├── mea_loop.py
 │   ├── memory_governor.py
+│   ├── presets.py
 │   ├── recovery.py
 │   ├── runtime.py
+│   ├── sandbox.py
 │   ├── state_store.py
 │   └── server/
 │       ├── app.py
